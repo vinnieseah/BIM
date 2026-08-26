@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BIM Human Review Dashboard | AsiaOne Sponsor & Industry Review</title>
+  <meta name="description" content="Human-in-the-loop sponsor and industry review dashboard connected directly to BigQuery datasets.">
+  <link rel="stylesheet" href="/static/style.css?v=2.14.9">
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="review-page-body">
+
+  <!-- 1. TOP BLACK HEADER -->
+  <header class="top-header">
+    <div class="header-inner header-flex">
+      <div>
+        <div class="header-title-row">
+          <span class="brand-bim">BIM</span>
+          <h1 class="header-title">Human-in-the-loop</h1>
+        </div>
+        <p class="header-subtitle">Sponsor and industry review</p>
+      </div>
+      <nav class="header-nav">
+        <a href="/" class="nav-link">Dashboard</a>
+        <span class="nav-divider">|</span>
+        <a href="/review" class="nav-link nav-review active">
+          Review <span class="review-badge" id="nav-review-badge">0</span>
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <!-- 2. SIMPLIFIED 4-KPI ROW -->
+  <section class="kpi-band">
+    <div class="kpi-grid review-kpi-grid-4">
+      <!-- KPI 1: LEFT TO REVIEW -->
+      <div class="kpi-item" id="kpi-rev-left-box">
+        <i data-lucide="inbox" class="kpi-icon"></i>
+        <div class="kpi-value-row">
+          <span class="kpi-value" id="kpi-rev-left">0</span>
+        </div>
+        <div class="kpi-label">Left to Review</div>
+        <div class="kpi-footer">
+          <div class="kpi-delta neutral" id="kpi-rev-left-delta">&mdash; 0% vs last week</div>
+        </div>
+      </div>
+
+      <!-- KPI 2: RESOLVE -->
+      <div class="kpi-item" id="kpi-rev-resolve-box">
+        <i data-lucide="alert-triangle" class="kpi-icon icon-resolve"></i>
+        <div class="kpi-value-row">
+          <span class="kpi-value" id="kpi-rev-resolve">0</span>
+        </div>
+        <div class="kpi-label">Resolve</div>
+        <div class="kpi-footer">
+          <div class="kpi-sub" id="kpi-rev-resolve-delta">0% of left to review</div>
+        </div>
+      </div>
+
+      <!-- KPI 3: NEEDS CHECK -->
+      <div class="kpi-item" id="kpi-rev-check-box">
+        <i data-lucide="check-square" class="kpi-icon"></i>
+        <div class="kpi-value-row">
+          <span class="kpi-value" id="kpi-rev-check">0</span>
+        </div>
+        <div class="kpi-label">Needs Check</div>
+        <div class="kpi-footer">
+          <div class="kpi-sub" id="kpi-rev-check-delta">0% of left to review</div>
+        </div>
+      </div>
+
+      <!-- KPI 4: COMPLETED -->
+      <div class="kpi-item" id="kpi-rev-completed-box">
+        <i data-lucide="check-circle" class="kpi-icon"></i>
+        <div class="kpi-value-row">
+          <span class="kpi-value" id="kpi-rev-completed">0</span>
+        </div>
+        <div class="kpi-label">Completed This Week</div>
+        <div class="kpi-footer">
+          <div class="kpi-sub" id="kpi-rev-completed-delta">0 all-time reviewed</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. VISUAL BANNER -->
+  <section class="banner-section">
+    <div class="banner-container">
+      <img src="/static/divider.jpg" alt="Singapore Street BIM Divider" class="banner-img">
+    </div>
+  </section>
+
+  <!-- 4. CHARTS SECTION (ONE ROW, TWO CHARTS) -->
+  <main class="dashboard-container review-container">
+    <section class="charts-row">
+      <!-- LEFT: REVIEWS NEEDED EACH WEEK -->
+      <div class="chart-card line-chart-card">
+        <div class="card-header">
+          <h2 class="card-title">Weekly Review Volume</h2>
+        </div>
+        <div class="chart-wrapper" id="weeklyNeededChartWrapper">
+          <canvas id="weeklyNeededChart"></canvas>
+        </div>
+      </div>
+
+      <!-- RIGHT: COMPLETED VS LEFT -->
+      <div class="chart-card bar-chart-card">
+        <div class="card-header">
+          <h2 class="card-title">Weekly Review Progress</h2>
+        </div>
+        <div class="chart-wrapper" id="doneVsLeftChartWrapper">
+          <canvas id="doneVsLeftChart"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. REVIEWS NEEDING ATTENTION WORK QUEUE -->
+    <section class="queue-section">
+      <div class="queue-card">
+        <div class="queue-header-row">
+          <div class="queue-title-group">
+            <h2 class="queue-title">Reviews Needing Attention</h2>
+            <span class="heading-count-badge" id="queue-header-count">0</span>
+          </div>
+
+          <!-- COMPACT FILTERS ROW -->
+          <div class="queue-filters-compact">
+            <div class="search-input-wrapper">
+              <i data-lucide="search" class="search-icon"></i>
+              <input type="text" id="queue-search-input" placeholder="Search Sponsor or Record ID..." class="search-input">
+            </div>
+
+            <select id="filter-review-flag" class="filter-select">
+              <option value="All">Review Flag: All</option>
+              <option value="Resolve">Resolve</option>
+              <option value="Check">Needs Check</option>
+              <option value="Done">Done</option>
+            </select>
+
+            <select id="filter-industry" class="filter-select">
+              <option value="All">Industry: All</option>
+              <!-- Populated dynamically -->
+            </select>
+
+            <select id="filter-status" class="filter-select">
+              <option value="Outstanding" selected>Status: Outstanding</option>
+              <option value="Completed">Status: Human Reviewed</option>
+              <option value="All">Status: All Records</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- WORK QUEUE TABLE -->
+        <div class="table-responsive">
+          <table class="review-table">
+            <thead>
+              <tr>
+                <th class="th-seq">#</th>
+                <th class="th-flag">Review Flag</th>
+                <th class="th-sponsor-raw">Sponsor Raw</th>
+                <th class="th-resolved-sponsor">Resolved Sponsor(s)</th>
+                <th class="th-industry">Industry</th>
+                <th class="th-content">Content</th>
+                <th class="th-notes">Notes</th>
+                <th class="th-action">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="review-table-body">
+              <tr>
+                <td colspan="8" class="text-center py-8">Loading review queue records...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- PAGINATION ROW -->
+        <div class="pagination-row">
+          <div class="pagination-info" id="pagination-info-text">
+            Showing 0 to 0 of 0 reviews
+          </div>
+
+          <div class="pagination-controls" id="pagination-controls">
+            <!-- Buttons rendered dynamically -->
+          </div>
+
+          <div class="rows-per-page-group">
+            <label for="rows-per-page-select">Rows per page:</label>
+            <select id="rows-per-page-select" class="rows-select">
+              <option value="10" selected>10</option>
+              <option value="25">25</option>
+              <option value="50">50</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+
+
+  <!-- DELETE BIM RECORD CONFIRMATION MODAL -->
+  <div id="delete-confirm-modal" class="modal-backdrop">
+    <div class="modal-box confirm-modal-box" style="max-width: 480px;">
+      <div class="modal-header" style="border-bottom: 2px solid #EF4444;">
+        <h3 class="modal-title text-critical" style="color: #DC2626; display: flex; align-items: center; gap: 8px;">
+          <i data-lucide="alert-triangle" style="width: 20px; height: 20px;"></i>
+          Delete BIM Record
+        </h3>
+        <button class="btn-close" id="btn-close-delete-modal">&times;</button>
+      </div>
+      <div class="modal-body" style="padding: 16px 20px;">
+        <p style="font-size: 14px; color: #334155; margin-bottom: 8px; line-height: 1.5;">
+          This will permanently remove this record from <strong>BIM review, classification, and dashboard serving tables</strong>.
+        </p>
+        <p style="font-size: 13px; color: #64748B; margin-bottom: 16px; line-height: 1.4; background: #F8FAFC; padding: 8px 12px; border-radius: 6px; border-left: 3px solid #3B82F6;">
+          <strong>Note:</strong> Original scraped raw data in raw ingestion remains untouched. A tombstone will prevent re-ingestion.
+        </p>
+
+        <form id="delete-record-form" onsubmit="return false;">
+          <div class="form-group" style="margin-bottom: 14px;">
+            <label class="form-label" style="display: block; margin-bottom: 6px; font-size: 13px;">Reason <span class="text-danger">*</span></label>
+            <div class="delete-reasons-group" style="display: flex; flex-direction: column; gap: 8px; font-size: 13px;">
+              <label class="radio-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                <input type="radio" name="delete_reason" value="No sponsor identifiable" checked>
+                No sponsor identifiable
+              </label>
+              <label class="radio-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                <input type="radio" name="delete_reason" value="Not sponsored content">
+                Not sponsored content
+              </label>
+              <label class="radio-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                <input type="radio" name="delete_reason" value="Duplicate record">
+                Duplicate record
+              </label>
+              <label class="radio-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                <input type="radio" name="delete_reason" value="Incorrectly ingested">
+                Incorrectly ingested
+              </label>
+              <label class="radio-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                <input type="radio" name="delete_reason" value="Other">
+                Other
+              </label>
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-bottom: 8px;">
+            <label class="form-label" style="display: block; margin-bottom: 6px; font-size: 13px;">Notes (Optional)</label>
+            <textarea id="delete-record-notes" class="form-input" rows="2" placeholder="Add any additional context or audit notes..." style="font-size: 13px; resize: vertical;"></textarea>
+          </div>
+        </form>
+      </div>
+      <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 10px; padding: 12px 20px; background: #F8FAFC; border-top: 1px solid #E2E8F0;">
+        <button class="btn btn-secondary" id="btn-cancel-delete-modal">Cancel</button>
+        <button class="btn btn-danger" id="btn-confirm-delete-modal" style="background: #DC2626; color: #FFF; border: none; padding: 8px 16px; border-radius: 6px; font-weight: 500; cursor: pointer;">Delete Record</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CONFIRMATION MODAL -->
+  <div id="confirm-modal" class="modal-backdrop">
+    <div class="modal-box confirm-modal-box">
+      <div class="modal-header">
+        <h3 class="modal-title text-critical">Confirm Decision Action</h3>
+        <button class="btn-close" id="btn-close-confirm">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-modal-message">Are you sure you want to perform this action?</p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="btn-cancel-confirm">Cancel</button>
+        <button class="btn btn-danger" id="btn-proceed-confirm">Proceed & Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST CONFIRMATION -->
+  <div id="toast-notification" class="toast-notification">
+    <i data-lucide="check-circle" class="toast-icon"></i>
+    <span id="toast-message">Review decision applied successfully!</span>
+  </div>
+
+
+  <script src="/static/dropdown.js?v=2.14.9"></script>
+  <script src="/static/review.js?v=2.14.9"></script>
+</body>
+</html>

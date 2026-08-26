@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Content Explorer | BIM Business Intelligence Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css?v=2.14.9">
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body>
+
+  <!-- TOP HEADER -->
+  <header class="top-header">
+    <div class="header-inner">
+      <div class="header-title-row">
+        <a href="/" style="text-decoration:none; display:flex; align-items:center; gap:12px;">
+          <span class="brand-bim">BIM</span>
+          <h1 class="header-title">Content Explorer</h1>
+        </a>
+      </div>
+      <p class="header-subtitle">Explore raw sponsored content records, hooks, offers, and metadata</p>
+    </div>
+  </header>
+
+  <main class="dashboard-container" style="margin-top: 32px;">
+
+    <div class="explorer-header">
+      <div>
+        <a href="/" class="cta-btn" style="background-color: transparent; border: 1px solid #FF5A00; color: #FF5A00; padding: 6px 14px; margin-bottom: 12px; display: inline-flex;">
+          ← Back to Dashboard Overview
+        </a>
+        <h2 class="section-title">Sponsored Content Directory</h2>
+      </div>
+      <div style="font-size:14px; font-weight:600; color: #667085;">
+        Showing <span id="record-count-text">0</span> Records Found
+      </div>
+    </div>
+
+    <!-- FILTER BAR FOR EXPLORER -->
+    <div class="filter-bar-wrapper">
+      <div class="filter-bar">
+        <div class="filter-group">
+          <label class="filter-label">Search Keyword / Company</label>
+          <input type="text" id="search-keyword" class="filter-control" placeholder="Search title or sponsor...">
+        </div>
+
+        <div class="filter-group">
+          <label class="filter-label">Publisher</label>
+          <select id="exp-publisher" class="filter-control"><option value="All">All</option></select>
+        </div>
+
+        <div class="filter-group">
+          <label class="filter-label">Industry</label>
+          <select id="exp-industry" class="filter-control"><option value="All">All</option></select>
+        </div>
+
+        <div class="filter-group">
+          <label class="filter-label">Platform</label>
+          <select id="exp-platform" class="filter-control"><option value="All">All</option></select>
+        </div>
+
+        <div class="filter-group">
+          <label class="filter-label">Format</label>
+          <select id="exp-format" class="filter-control"><option value="All">All</option></select>
+        </div>
+
+        <button id="exp-reset-btn" class="reset-btn">Reset</button>
+      </div>
+    </div>
+
+    <!-- ACTIVE FILTER CONTEXT BANNER -->
+    <div id="active-filter-banner" style="margin: 12px 0;"></div>
+
+    <!-- DATA TABLE -->
+    <div class="table-wrapper">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Company / Sponsor</th>
+            <th>Industry</th>
+            <th>Publisher</th>
+            <th>Platform</th>
+            <th>Format</th>
+            <th>Published Date</th>
+            <th>Active Days</th>
+            <th>Content Title</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="table-body">
+          <tr><td colspan="9" style="text-align:center; padding:30px;">Loading records from BigQuery...</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- PAGINATION -->
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-top:20px;">
+      <button id="prev-page-btn" class="reset-btn" style="height:32px;">Previous</button>
+      <span id="page-num-text" style="font-size:13px; font-weight:600;">Page 1</span>
+      <button id="next-page-btn" class="reset-btn" style="height:32px;">Next</button>
+    </div>
+
+  </main>
+
+  <script src="/static/dropdown.js?v=2.14.9"></script>
+  <script src="/static/content.js?v=2.14.9"></script>
+  <script>lucide.createIcons();</script>
+</body>
+</html>

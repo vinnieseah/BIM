@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BIM Business Intelligence Dashboard | AsiaOne Competitive Intelligence</title>
+  <meta name="description" content="Production BIM Business Intelligence Dashboard connected live to BigQuery datasets comparing weekly sponsored content, publishers, industries, and creative signals.">
+  <link rel="stylesheet" href="/static/style.css?v=2.14.9">
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body>
+
+  <!-- 1. TOP BLACK HEADER -->
+  <header class="top-header">
+    <div class="header-inner header-flex">
+      <div>
+        <div class="header-title-row">
+          <span class="brand-bim">BIM</span>
+          <h1 class="header-title">Business Intelligence Dashboard</h1>
+        </div>
+      </div>
+      <nav class="header-nav">
+        <a href="/" class="nav-link active">Dashboard</a>
+        <span class="nav-divider">|</span>
+        <a href="/review" class="nav-link nav-review">
+          Review <span class="review-badge" id="main-nav-review-badge">--</span>
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <!-- 2. KPI INFORMATION BAND -->
+  <section class="kpi-band">
+    <div class="kpi-grid">
+      <!-- KPI 1: SPONSORED CONTENT -->
+      <div class="kpi-item" id="kpi-content-box" title="Exact value: ...">
+        <i data-lucide="file-check-2" class="kpi-icon"></i>
+        <div class="kpi-value-row">
+          <span class="kpi-value" id="kpi-content-val">...</span>
+        </div>
+        <div class="kpi-label">Sponsored Content</div>
+        <div class="kpi-footer">
+          <div class="kpi-delta positive" id="kpi-content-delta">
+            ... vs previous 4 weeks
+          </div>
+        </div>
+      </div>
+
+      <!-- KPI 2: SPONSORED PACKAGES -->
+      <div class="kpi-item" id="kpi-packages-box" title="Exact value: ...">
+        <i data-lucide="layers" class="kpi-icon"></i>
+        <div class="kpi-value-row">
+          <span class="kpi-value" id="kpi-packages-val">...</span>
+        </div>
+        <div class="kpi-label">Sponsored Packages</div>
+        <div class="kpi-footer">
+          <div class="kpi-delta positive" id="kpi-packages-delta">
+            ... vs previous 4 weeks
+          </div>
+        </div>
+      </div>
+
+      <!-- KPI 3: UNIQUE SPONSORS -->
+      <div class="kpi-item" id="kpi-sponsors-box" title="Exact value: ...">
+        <i data-lucide="building-2" class="kpi-icon"></i>
+        <div class="kpi-value-row">
+          <span class="kpi-value" id="kpi-sponsors-val">...</span>
+        </div>
+        <div class="kpi-label">Unique Sponsors</div>
+        <div class="kpi-footer">
+          <div class="kpi-delta positive" id="kpi-sponsors-delta">
+            ... vs previous 4 weeks
+          </div>
+        </div>
+      </div>
+
+      <!-- KPI 4: MULTI-PUBLISHER SPONSORS -->
+      <div class="kpi-item" id="kpi-multi-box" title="Exact value: ...">
+        <i data-lucide="share-2" class="kpi-icon"></i>
+        <div class="kpi-value-row">
+          <span class="kpi-value" id="kpi-multi-val">...</span>
+        </div>
+        <div class="kpi-label">Multi-Publisher Sponsors</div>
+        <div class="kpi-footer">
+          <div class="kpi-sub" id="kpi-multi-sub">
+            ... of sponsors
+          </div>
+        </div>
+      </div>
+
+      <!-- KPI 5: PUBLISHERS REACHED -->
+      <div class="kpi-item" id="kpi-pubs-box" title="Exact value: ...">
+        <i data-lucide="globe" class="kpi-icon"></i>
+        <div class="kpi-value-row">
+          <span class="kpi-value" id="kpi-pubs-val">...</span>
+        </div>
+        <div class="kpi-label">Publishers Reached</div>
+        <div class="kpi-footer">
+          <div class="kpi-sub" id="kpi-pubs-sub">
+            ... of monitored publishers
+          </div>
+        </div>
+      </div>
+
+      <!-- KPI 6: INDUSTRIES REPRESENTED -->
+      <div class="kpi-item" id="kpi-inds-box" title="Exact value: ...">
+        <i data-lucide="layout-grid" class="kpi-icon"></i>
+        <div class="kpi-value-row">
+          <span class="kpi-value" id="kpi-inds-val">...</span>
+        </div>
+        <div class="kpi-label">Industries Represented</div>
+        <div class="kpi-footer">
+          <div class="kpi-sub" id="kpi-inds-sub">
+            ... of tracked industries
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. MONOCHROME IMAGE DIVIDER STRIP -->
+  <div class="image-divider">
+    <img src="/static/divider.jpg" alt="Singapore pedestrians visual divider">
+  </div>
+
+  <!-- MAIN DASHBOARD CONTENT CONTAINER -->
+  <main class="dashboard-container">
+
+    <!-- 4. GLOBAL FILTER BAR -->
+    <div class="filter-bar-wrapper">
+      <div class="filter-bar">
+        <div class="filter-group">
+          <label class="filter-label" for="filter-date-range">Date Range</label>
+          <select id="filter-date-range" class="filter-control">
+            <option value="latest_1w">Latest Complete Week</option>
+            <option value="latest_4w" selected>Latest 4 Complete Weeks</option>
+            <option value="latest_8w">Latest 8 Complete Weeks</option>
+            <option value="latest_12w">Latest 12 Complete Weeks</option>
+            <option value="ytd">Year to Date</option>
+            <option value="custom">Custom Range</option>
+          </select>
+        </div>
+
+        <div class="filter-group">
+          <label class="filter-label" for="filter-publisher">Publisher</label>
+          <select id="filter-publisher" class="filter-control">
+            <option value="All">All</option>
+          </select>
+        </div>
+
+        <div class="filter-group">
+          <label class="filter-label" for="filter-industry">Industry</label>
+          <select id="filter-industry" class="filter-control">
+            <option value="All">All</option>
+          </select>
+        </div>
+
+        <div class="filter-group">
+          <label class="filter-label" for="filter-platform">Platform</label>
+          <select id="filter-platform" class="filter-control">
+            <option value="All">All</option>
+          </select>
+        </div>
+
+        <div class="filter-group">
+          <label class="filter-label" for="filter-format">Format</label>
+          <select id="filter-format" class="filter-control">
+            <option value="All">All</option>
+          </select>
+        </div>
+
+        <button id="btn-reset-filters" class="reset-btn">
+          <i data-lucide="rotate-ccw" style="width: 14px; height: 14px;"></i> Reset
+        </button>
+      </div>
+
+      <!-- Dedicated Custom Period Row -->
+      <div id="custom-date-row" class="custom-date-expanded-row" style="display: none;">
+        <span class="custom-period-label">CUSTOM PERIOD</span>
+        <div class="custom-date-inputs">
+          <input type="date" id="filter-custom-start" class="filter-date-input">
+          <span class="custom-to-sep">to</span>
+          <input type="date" id="filter-custom-end" class="filter-date-input">
+        </div>
+      </div>
+
+      <!-- Human Review Callout Banner -->
+      <div class="review-info-callout">
+        <i data-lucide="info" style="width:16px; height:16px; color: var(--primary-orange);"></i>
+        <span>Need to review flagged items? Go to <a href="/review">Human Review</a> to open the review workflow.</span>
+      </div>
+    </div>
+
+    <!-- 5. LARGE WEEKLY TREND LINE CHART -->
+    <section class="trend-section">
+      <div class="card">
+        <h2 class="section-title">Sponsored Content Over Time (Weekly)</h2>
+        <div class="chart-container">
+          <canvas id="trendChart"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. PUBLISHER ANALYSIS -->
+    <section class="analysis-section">
+      <div class="section-outer-card">
+        <h2 class="section-title">Publisher Analysis</h2>
+        <div class="two-panel-grid">
+          <!-- Left: Top Publishers Ranked -->
+          <div class="card panel-card">
+            <h3 class="sub-panel-title">Top Publishers by Sponsored Content</h3>
+            <div id="publisher-list" class="bar-list">
+              <!-- Dynamic rows -->
+            </div>
+          </div>
+
+          <!-- Right: Selected Publisher Profile -->
+          <div class="card panel-card" id="pub-profile-container">
+            <div class="profile-header-row">
+              <h3 class="sub-panel-title" style="margin-bottom:0;">Selected Publisher Profile</h3>
+              <div class="compact-select-wrapper">
+                <select id="pub-profile-select" class="compact-orange-dropdown">
+                  <option value="The Straits Times">The Straits Times</option>
+                </select>
+                <i data-lucide="chevron-down" class="dropdown-chevron"></i>
+              </div>
+            </div>
+            
+            <div id="pub-profile-body">
+              <div class="profile-summary-band">
+                <div class="prof-kpi">
+                  <div class="prof-kpi-val" id="pub-kpi-content">0</div>
+                  <div class="prof-kpi-lbl">Sponsored Content</div>
+                </div>
+                <div class="prof-kpi">
+                  <div class="prof-kpi-val" id="pub-kpi-packages">0</div>
+                  <div class="prof-kpi-lbl">Packages</div>
+                </div>
+                <div class="prof-kpi">
+                  <div class="prof-kpi-val" id="pub-kpi-sponsors">0</div>
+                  <div class="prof-kpi-lbl">Unique Sponsors</div>
+                </div>
+              </div>
+
+              <div class="profile-sub-grid">
+                <div class="sub-vis-card">
+                  <div class="sub-vis-title">Top Industries</div>
+                  <div id="pub-profile-industries" class="static-bar-list"></div>
+                </div>
+                <div class="sub-vis-card">
+                  <div class="sub-vis-title">Top Companies</div>
+                  <div id="pub-profile-companies" class="clickable-bar-list"></div>
+                </div>
+                <div class="sub-vis-card">
+                  <div class="sub-vis-title">Format Mix</div>
+                  <div id="pub-profile-formats" class="segmented-format-wrapper"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Expandable Inline Company Spotlight beneath Publisher Analysis -->
+        <div id="publisher-spotlight-container" class="spotlight-wrapper" style="display: none;"></div>
+      </div>
+    </section>
+
+    <!-- 7. INDUSTRY ANALYSIS -->
+    <section class="analysis-section">
+      <div class="section-outer-card">
+        <h2 class="section-title">Industry Analysis</h2>
+        <div class="two-panel-grid">
+          <!-- Left: Top Industries Ranked (Lollipop / Ranked-Dot Chart) -->
+          <div class="card panel-card">
+            <h3 class="sub-panel-title">Top Industries by Sponsored Content</h3>
+            <div id="industry-list" class="lollipop-list">
+              <!-- Dynamic dot ranking rows -->
+            </div>
+          </div>
+
+          <!-- Right: Selected Industry Profile -->
+          <div class="card panel-card" id="ind-profile-container">
+            <div class="profile-header-row">
+              <h3 class="sub-panel-title" style="margin-bottom:0;">Selected Industry Profile</h3>
+              <div class="compact-select-wrapper">
+                <select id="ind-profile-select" class="compact-orange-dropdown">
+                  <option value="Financial Services">Financial Services</option>
+                </select>
+                <i data-lucide="chevron-down" class="dropdown-chevron"></i>
+              </div>
+            </div>
+
+            <div id="ind-profile-body">
+              <div class="profile-summary-band">
+                <div class="prof-kpi">
+                  <div class="prof-kpi-val" id="ind-kpi-content">0</div>
+                  <div class="prof-kpi-lbl">Sponsored Content</div>
+                </div>
+                <div class="prof-kpi">
+                  <div class="prof-kpi-val" id="ind-kpi-packages">0</div>
+                  <div class="prof-kpi-lbl">Packages</div>
+                </div>
+                <div class="prof-kpi">
+                  <div class="prof-kpi-val" id="ind-kpi-sponsors">0</div>
+                  <div class="prof-kpi-lbl">Unique Sponsors</div>
+                </div>
+              </div>
+
+              <div class="profile-sub-grid">
+                <div class="sub-vis-card">
+                  <div class="sub-vis-title">Top Companies</div>
+                  <div id="ind-profile-companies" class="clickable-bar-list"></div>
+                </div>
+                <div class="sub-vis-card">
+                  <div class="sub-vis-title">Top Publishers Used</div>
+                  <div id="ind-profile-publishers" class="static-bar-list"></div>
+                </div>
+                <div class="sub-vis-card">
+                  <div class="sub-vis-title">Format Mix</div>
+                  <div id="ind-profile-formats" class="segmented-format-wrapper"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Expandable Inline Company Spotlight beneath Industry Analysis -->
+        <div id="industry-spotlight-container" class="spotlight-wrapper" style="display: none;"></div>
+      </div>
+    </section>
+
+    <!-- 8. CROSS-MARKET ANALYSIS (HEATMAPS) -->
+    <section class="analysis-section">
+      <div class="section-outer-card">
+        <h2 class="section-title">Cross-market Analysis</h2>
+        <div class="two-panel-grid heatmap-panel-grid">
+          <!-- Heatmap 1: Industry Presence Across Publishers -->
+          <div class="card panel-card">
+            <h3 class="sub-panel-title">Industry Presence Across Publishers</h3>
+            <div class="heatmap-container">
+              <table class="heatmap-table" id="heatmap-ind-pub">
+                <!-- Rendered via JS -->
+              </table>
+            </div>
+            <div class="heatmap-legend">
+              <span>Low</span>
+              <div class="heatmap-legend-bar"></div>
+              <span>High</span>
+            </div>
+          </div>
+
+          <!-- Heatmap 2: Publisher x Format -->
+          <div class="card panel-card">
+            <h3 class="sub-panel-title">Publisher × Format</h3>
+            <div class="heatmap-container">
+              <table class="heatmap-table" id="heatmap-pub-fmt">
+                <!-- Rendered via JS -->
+              </table>
+            </div>
+            <div class="heatmap-legend">
+              <span>Low</span>
+              <div class="heatmap-legend-bar"></div>
+              <span>High</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 9. COMPETITOR ACTIVITY & CREATIVE SIGNALS -->
+    <section class="analysis-section">
+      <div class="section-outer-card">
+        <h2 class="section-title">Competitor Activity & Creative Signals</h2>
+        <div class="competitor-grid">
+          <!-- A. Top Companies Overall (Proportional Bubbles) -->
+          <div class="card panel-card competitor-card">
+            <h3 class="sub-panel-title">Top Companies (Overall)</h3>
+            <div id="competitor-top-companies" class="company-bubble-grid"></div>
+          </div>
+
+          <!-- B. Longest-running Campaigns -->
+          <div class="card panel-card competitor-card">
+            <h3 class="sub-panel-title">Longest-running Campaigns</h3>
+            <div id="competitor-longest-campaigns" class="timeline-list"></div>
+          </div>
+
+          <!-- C. AI Creative Signals -->
+          <div class="card panel-card competitor-card">
+            <h3 class="sub-panel-title">AI Creative Signals ✦</h3>
+            <div id="competitor-creative-signals" class="ai-signals-container"></div>
+          </div>
+
+          <!-- D. Content Explorer CTA -->
+          <div class="cta-card competitor-card">
+            <div class="cta-content">
+              <h3 class="cta-title">View Recent Sponsored Content</h3>
+              <p class="cta-desc">Explore campaign details, hooks, offers, active days, and direct links.</p>
+            </div>
+            <a href="/content" class="cta-btn">
+              View Content Explorer →
+            </a>
+          </div>
+        </div>
+
+        <!-- Expandable Inline Company Spotlight beneath Competitor Activity -->
+        <div id="competitor-spotlight-container" class="spotlight-wrapper" style="display: none;"></div>
+      </div>
+    </section>
+
+  </main>
+
+  <script src="/static/dropdown.js?v=2.14.9"></script>
+  <script src="/static/app.js?v=2.14.9"></script>
+  <script>
+    lucide.createIcons();
+  </script>
+</body>
+</html>
+

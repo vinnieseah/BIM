@@ -1,0 +1,60 @@
+main:
+  params: [args]
+  steps:
+    - init:
+        assign:
+          - project_id: "asiaone-generative-ai"
+          - region: "asia-southeast1"
+          - ingestion_job: "bim-weekly-ingestion"
+          - classifier_job: "bim-industry-classifier"
+          - sync_job: "bim-serving-sync"
+
+    # Step 1: Execute Weekly Ingestion
+    - log_ingestion_start:
+        call: sys.log
+        args:
+          text: "Starting Step 1: BIM Weekly Ingestion Job"
+          severity: "INFO"
+    - run_ingestion:
+        call: googleapis.run.v1.namespaces.jobs.run
+        args:
+          name: '${"namespaces/" + project_id + "/jobs/" + ingestion_job}'
+          location: '${region}'
+        result: ingestion_result
+
+    # Step 2: Execute Industry Classifier (Incremental)
+    - log_classifier_start:
+        call: sys.log
+        args:
+          text: "Starting Step 2: BIM Industry Classifier Job"
+          severity: "INFO"
+    - run_classifier:
+        call: googleapis.run.v1.namespaces.jobs.run
+        args:
+          name: '${"namespaces/" + project_id + "/jobs/" + classifier_job}'
+          location: '${region}'
+        result: classifier_result
+
+    # Step 3: Execute Serving Sync & Verification
+    - log_sync_start:
+        call: sys.log
+        args:
+          text: "Starting Step 3: BIM Serving Sync & Verification Job"
+          severity: "INFO"
+    - run_sync:
+        call: googleapis.run.v1.namespaces.jobs.run
+        args:
+          name: '${"namespaces/" + project_id + "/jobs/" + sync_job}'
+          location: '${region}'
+        result: sync_result
+
+    - log_pipeline_complete:
+        call: sys.log
+        args:
+          text: "BIM Weekly Orchestration Completed Successfully!"
+          severity: "INFO"
+    - return_result:
+        return:
+          status: "SUCCESS"
+          classifier: '${classifier_result}'
+          serving_sync: '${sync_result}'

@@ -1,0 +1,36 @@
+# Python byte code and virtualenvs
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.env
+.env.*
+.venv
+venv/
+
+# Pytest and testing caches
+.pytest_cache/
+.coverage
+htmlcov/
+*.log
+
+# Editor and OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# GCP Service Account Keys & Secrets
+asiaone-generative-ai-*.json
+*.key.json
+*secret*.json
+service_account*.json
+.credentials/
+
+# Temporary artifacts & scratch dumps
+scratch/
+output/
+data/runtime/
+*.tmp
+*.bak
+~$*

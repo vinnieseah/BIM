@@ -1,0 +1,10 @@
+# Root gitignore
+.credentials/
+.pytest_cache/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.log
+.DS_Store
+Thumbs.db
