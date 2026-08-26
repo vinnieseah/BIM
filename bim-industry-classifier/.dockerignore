@@ -28,9 +28,7 @@ data/runtime/**
 **/data/runtime/**
 data/Dictionary.xlsx
 data/prelim_data.xlsx
-data/reference
-data/reference/**
-**/data/reference/**
+data/reference/Industry Definitions_230626.xlsx
 *.json
 !taxonomy.json
 !agents/qdrant_storage/meta.json
