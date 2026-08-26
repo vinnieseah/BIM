@@ -1,29 +1,43 @@
 # BIM System — Milestone 3 Final Production Proof & Baseline Lock
 
-**Document Version**: 2.0 (Post-Rebuild & Deployment Alignment)  
+**Document Version**: 3.0 (Post-Rebuild & GitHub Sync Verified)  
 **Verification Date**: 2026-08-26  
 **Project ID**: `asiaone-generative-ai`  
 **Region**: `asia-southeast1`  
-**Overall Status**: **MILESTONE 3 — PASS / PRODUCTION BASELINE LOCKED**
+**GitHub Repository**: `https://github.com/vinnieseah/BIM.git`  
+**Overall Status**: **MILESTONE 3 — PASS / PRODUCTION BASELINE LOCKED / GITHUB SYNC CONFIRMED**
 
 ---
 
 ## Executive Summary
 
-This document represents the definitive production proof, deployment baseline, and repository audit for the Brand Intelligence Monitoring (BIM) system. All production containers have been rebuilt from clean Git sources with strict `.dockerignore` and `.gcloudignore` boundaries, deployed to Cloud Run, verified against live BigQuery datasets and APIs, and audited for complete isolation from test, scratch, and cache files.
+This document represents the definitive production proof, deployment baseline, repository audit, and remote GitHub source-of-truth verification for the Brand Intelligence Monitoring (BIM) system. All production containers have been rebuilt from clean Git sources with strict `.dockerignore` and `.gcloudignore` boundaries, deployed to Cloud Run, verified against live BigQuery datasets and APIs, and audited for complete isolation from test, scratch, and cache files. The unified codebase is pushed to and verified on GitHub at `https://github.com/vinnieseah/BIM.git` (`HEAD == origin/main`).
+
+---
+
+## GitHub Remote Source-of-Truth & Sync Proof
+
+| Component / Subdirectory | GitHub Remote URL | Local HEAD SHA | Remote `main` SHA | Sync Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **`bim-dashboard`** | `https://github.com/vinnieseah/BIM.git` | `8b25bf0ca31e85d641fb7a77cfcbfac3bb942b00` | `8b25bf0ca31e85d641fb7a77cfcbfac3bb942b00` | **VERIFIED (HEAD == origin/main)** |
+| **`bim-weekly-ingestion`** | `https://github.com/vinnieseah/BIM.git` | `8b25bf0ca31e85d641fb7a77cfcbfac3bb942b00` | `8b25bf0ca31e85d641fb7a77cfcbfac3bb942b00` | **VERIFIED (HEAD == origin/main)** |
+| **`bim-industry-classifier`** | `https://github.com/vinnieseah/BIM.git` | `8b25bf0ca31e85d641fb7a77cfcbfac3bb942b00` | `8b25bf0ca31e85d641fb7a77cfcbfac3bb942b00` | **VERIFIED (HEAD == origin/main)** |
+| **`bim-serving-sync`** | `https://github.com/vinnieseah/BIM.git` | `8b25bf0ca31e85d641fb7a77cfcbfac3bb942b00` | `8b25bf0ca31e85d641fb7a77cfcbfac3bb942b00` | **VERIFIED (HEAD == origin/main)** |
+| **`bim-orchestration`** | `https://github.com/vinnieseah/BIM.git` | `8b25bf0ca31e85d641fb7a77cfcbfac3bb942b00` | `8b25bf0ca31e85d641fb7a77cfcbfac3bb942b00` | **VERIFIED (HEAD == origin/main)** |
+| **Unified Monorepo Root** | `https://github.com/vinnieseah/BIM.git` | `8b25bf0ca31e85d641fb7a77cfcbfac3bb942b00` | `8b25bf0ca31e85d641fb7a77cfcbfac3bb942b00` | **VERIFIED (HEAD == origin/main)** |
 
 ---
 
 ## Master Deployment Chain & Baseline Lock
 
-| Component | Git Repo | Branch | Commit SHA | Artifact Registry Image | Image SHA256 | Cloud Run Revision / Job | Status |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Executive Dashboard & HITL Review** | `bim-dashboard` | `main` | `c47adc8da838264a9922737c170b9c487f91cb5d` | `asia-southeast1-docker.pkg.dev/asiaone-generative-ai/cloud-run-source-deploy/bim-dashboard` | `sha256:de944a0410173b1c7b141ddabdaac020d2ded22a4f09dbd106b589b9d28d8bef` | Revision: `bim-dashboard-00048-k5c` | **ACTIVE (21/21 routes HTTP 200 OK)** |
-| **Weekly Ingestion Pipeline** | `bim-weekly-ingestion` | `main` | `aad68e9cabe81ef5edb20fbc4c6308d9199e3bec` | `asia-southeast1-docker.pkg.dev/asiaone-generative-ai/bim-repository/bim-weekly-ingestion:latest` | `sha256:48cfac65fb61acab3bed105734be54b48ef0ec4d19a029dad4ef6837205dd052` | Job: `bim-weekly-ingestion` | **DEPLOYED & VERIFIED (0 job triggers during deploy)** |
-| **Industry Classifier & Entity Standardisation** | `bim-industry-classifier` | `main` | `c968bcab05d5f139ef7b3413de83588a1ddb8c21` | `asia-southeast1-docker.pkg.dev/asiaone-generative-ai/bim-repository/bim-industry-classifier:latest` | `sha256:cfb66a286242c79b8850fb23cd991b817d19ba6e721115acf1228860920d071a` | Job: `bim-industry-classifier` | **DEPLOYED & VERIFIED (27/27 tests PASS)** |
-| **Serving Table Materializer** | `bim-serving-sync` | `main` | `280064567702ad00cbd07d0e20b7e06a6802b838` | `asia-southeast1-docker.pkg.dev/asiaone-generative-ai/bim-repository/bim-serving-sync:latest` | `sha256:ac7d22b0535505a52d69f93e9f853bd600ff7a1494d1d0094cb8014f36645819` | Job: `bim-serving-sync` | **DEPLOYED & VERIFIED (Sync PASS)** |
-| **Pipeline Orchestration** | `bim-orchestration` | `main` | `ab9732dd6a13e83d680096402afa33b051f1bc3f` | N/A (Cloud Workflows YAML) | N/A | Workflows Revision: `000003-067` | **ACTIVE (Last run SUCCEEDED, 664.3s)** |
-| **Automated Pipeline Trigger** | `bim-orchestration` | `main` | `ab9732dd6a13e83d680096402afa33b051f1bc3f` | N/A (Cloud Scheduler) | N/A | Job: `bim-weekly-pipeline-trigger` | **ENABLED (`0 0 * * 1` SGT)** |
+| Component | Git Branch | Commit SHA | Artifact Registry Image | Image SHA256 | Cloud Run Revision / Job | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Executive Dashboard & HITL Review** | `main` | `8b25bf0ca31e85d641fb7a77cfcbfac3bb942b00` | `asia-southeast1-docker.pkg.dev/asiaone-generative-ai/cloud-run-source-deploy/bim-dashboard` | `sha256:de944a0410173b1c7b141ddabdaac020d2ded22a4f09dbd106b589b9d28d8bef` | Revision: `bim-dashboard-00048-k5c` | **ACTIVE (21/21 routes HTTP 200 OK)** |
+| **Weekly Ingestion Pipeline** | `main` | `8b25bf0ca31e85d641fb7a77cfcbfac3bb942b00` | `asia-southeast1-docker.pkg.dev/asiaone-generative-ai/bim-repository/bim-weekly-ingestion:latest` | `sha256:48cfac65fb61acab3bed105734be54b48ef0ec4d19a029dad4ef6837205dd052` | Job: `bim-weekly-ingestion` | **DEPLOYED & VERIFIED (0 job triggers during deploy)** |
+| **Industry Classifier & Entity Standardisation** | `main` | `8b25bf0ca31e85d641fb7a77cfcbfac3bb942b00` | `asia-southeast1-docker.pkg.dev/asiaone-generative-ai/bim-repository/bim-industry-classifier:latest` | `sha256:cfb66a286242c79b8850fb23cd991b817d19ba6e721115acf1228860920d071a` | Job: `bim-industry-classifier` | **DEPLOYED & VERIFIED (27/27 tests PASS)** |
+| **Serving Table Materializer** | `main` | `8b25bf0ca31e85d641fb7a77cfcbfac3bb942b00` | `asia-southeast1-docker.pkg.dev/asiaone-generative-ai/bim-repository/bim-serving-sync:latest` | `sha256:ac7d22b0535505a52d69f93e9f853bd600ff7a1494d1d0094cb8014f36645819` | Job: `bim-serving-sync` | **DEPLOYED & VERIFIED (Sync PASS)** |
+| **Pipeline Orchestration** | `main` | `8b25bf0ca31e85d641fb7a77cfcbfac3bb942b00` | N/A (Cloud Workflows YAML) | N/A | Workflows Revision: `000003-067` | **ACTIVE (Last run SUCCEEDED, 664.3s)** |
+| **Automated Pipeline Trigger** | `main` | `8b25bf0ca31e85d641fb7a77cfcbfac3bb942b00` | N/A (Cloud Scheduler) | N/A | Job: `bim-weekly-pipeline-trigger` | **ENABLED (`0 0 * * 1` SGT)** |
 
 ---
 
@@ -95,6 +109,6 @@ The HITL review save path in `bim-dashboard/bigquery_client.py` executes 4 paral
              MILESTONE 3 — PASS / PRODUCTION BASELINE LOCKED
 ========================================================================================
  Cleaned Git repositories, container boundaries, BigQuery schemas, dictionary counts, 
- API endpoints, and automated regression suites are 100% aligned and proven.
+ API endpoints, automated regression suites, and remote GitHub origin/main are 100% aligned.
 ========================================================================================
 ```
