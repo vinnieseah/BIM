@@ -38,3 +38,6 @@ data/reference/Industry Definitions_230626.xlsx
 .credentials/**
 **/.credentials/**
 asiaone-generative-ai-*.json
+.env
+.env*
+*.env

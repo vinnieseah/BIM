@@ -160,6 +160,8 @@ def _bq_client(*, project_id: str, credentials_path: str | Path | None = None):
                 scopes=["https://www.googleapis.com/auth/cloud-platform"],
             )
             return bigquery.Client(project=project_id, credentials=credentials)
+        else:
+            os.environ.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
 
     # Standard Application Default Credentials (ADC) for Cloud Run / GCP runtime
     credentials, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])

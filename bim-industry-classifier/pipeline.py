@@ -1,4 +1,4 @@
-﻿"""
+"""
 BIM Industry Classifier - Root Production Pipeline Entrypoint.
 Can be executed locally or as a Google Cloud Run Job.
 """
@@ -155,6 +155,11 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    # Clear invalid GOOGLE_APPLICATION_CREDENTIALS if file does not exist on disk (e.g. Windows path in container)
+    gac = os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+    if gac and not os.path.exists(gac):
+        os.environ.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
+
     args = parse_args()
     root = PROJECT_ROOT
     cfg = load_config(root)
