@@ -958,32 +958,10 @@
   }
 
   async function fetchLinkedContent(force = false) {
-    if (linkedContentState.loading) return;
-    if (!force && linkedContentState.loadedOnce && linkedContentState.data) return;
-    linkedContentState.loading = true;
-    linkedContentState.error = null;
-    const listHost = byId("pm-linked-list-host");
-    if (listHost) {
-      listHost.innerHTML = `<div class="pm-empty-state" style="padding:10px 0;">Loading Linked Content...</div>`;
-    }
-    try {
-      const qs = new URLSearchParams({
-        page: String(linkedContentState.page),
-        limit: String(linkedContentState.limit),
-        origin: linkedContentState.origin,
-        signal: linkedContentState.signal,
-      });
-      const res = await fetch(`/api/monitor/linked-content?${qs.toString()}`, { cache: "no-store" });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || `Failed (${res.status})`);
-      linkedContentState.data = data;
-      linkedContentState.loadedOnce = true;
-    } catch (err) {
-      linkedContentState.error = err.message || "Failed to load linked content.";
-    } finally {
-      linkedContentState.loading = false;
-      renderLinkedContentBrowser();
-    }
+    linkedContentState.data = { available: false, error: "Huginn discovery integration retired in BIM V3.0.", items: [], total: 0 };
+    linkedContentState.loadedOnce = true;
+    linkedContentState.loading = false;
+    renderLinkedContentBrowser();
   }
 
   function renderLinkedContentBrowser() {

@@ -1,7 +1,6 @@
 """Tests for ingestion statistics classification and safe null protection."""
 
 from ingestion_stats import (
-    META_BUSINESS_FIELDS,
     SPONSORS_BUSINESS_FIELDS,
     classify_records,
     has_meaningful_change,
@@ -10,34 +9,34 @@ from ingestion_stats import (
 
 def test_updated_record_classification():
     existing_map = {
-        "meta_0000000000000001": {
-            "record_id": "meta_0000000000000001",
-            "meta_ad_id": "12345",
-            "page_name": "AsiaOne",
-            "is_active": True,
-            "display_format": "video",
+        "web_0000000000000001": {
+            "record_id": "web_0000000000000001",
+            "title": "Old Article Title",
+            "publisher": "AsiaOne",
+            "published_at": "2026-07-28T02:00:00.000Z",
+            "sponsors_raw": ["Brand A"],
         }
     }
 
     incoming_rows = [
         {
-            "record_id": "meta_0000000000000001",
-            "meta_ad_id": "12345",
-            "page_name": "AsiaOne",
-            "is_active": False,  # Changed from True -> False
-            "display_format": "video",
-            "loaded_at": "2026-08-10T12:00:00Z",
+            "record_id": "web_0000000000000001",
+            "title": "New Article Title",  # Changed title
+            "publisher": "AsiaOne",
+            "published_at": "2026-07-28T02:00:00.000Z",
+            "sponsors_raw": ["Brand A"],
+            "scraped_at": "2026-08-10T12:00:00Z",
         }
     ]
 
     added, updated, unchanged = classify_records(
         incoming_rows=incoming_rows,
         existing_rows_map=existing_map,
-        business_fields=META_BUSINESS_FIELDS,
+        business_fields=SPONSORS_BUSINESS_FIELDS,
     )
 
     assert added == 0
-    assert updated == 1, "is_active changing from True to False must classify as Updated"
+    assert updated == 1, "Title change must classify as Updated"
     assert unchanged == 0
 
 

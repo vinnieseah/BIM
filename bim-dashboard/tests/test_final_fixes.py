@@ -106,7 +106,10 @@ def test_conservative_short_alias_suggestion_and_secret_cleanup():
     assert "rawNorm.replace(/\\s+/g, \"\").length <= 3" in review_js or 'rawNorm.replace(/\\s+/g, "").length <= 3' in review_js
 
     repo_root = ROOT.parent
-    deploy_sh = (repo_root / "bim-ingestion" / "deploy" / "deploy.sh").read_text(encoding="utf-8")
+    ingestion_deploy = repo_root / "bim-weekly-ingestion" / "deploy" / "deploy.sh"
+    if not ingestion_deploy.exists():
+        ingestion_deploy = repo_root / "bim-ingestion" / "deploy" / "deploy.sh"
+    deploy_sh = ingestion_deploy.read_text(encoding="utf-8")
     assert "secretmanager" not in deploy_sh.lower()
     assert 'SECRET_NAME="APIFY_TOKEN"' not in deploy_sh
     assert "APIFY_API_TOKEN" in deploy_sh

@@ -604,7 +604,7 @@ def test_home_team_festival_and_activesg_and_solis_luma_candidates():
     assert "SP1203" in cand_ids_luma
 
 
-def test_huginn_direct_url_relationship_hint_recovery():
+def test_canonical_url_relationship_hint_recovery():
     dict_df = pd.DataFrame(
         [
             {
@@ -631,6 +631,6 @@ def test_huginn_direct_url_relationship_hint_recovery():
     assert len(res) == 1
     assert res[0]["resolved_sponsor_id"] == "SP0215"
     assert res[0]["review_flag"] == "No Review"
-    assert "Tier 5: Huginn URL Relationship" in res[0]["match_tier"]
+    assert "Tier 5: Canonical URL Relationship" in res[0]["match_tier"]
 
 

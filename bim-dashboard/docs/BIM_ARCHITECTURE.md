@@ -8,7 +8,14 @@
 
 ## 1. Executive Summary & Audit Context
 
-The Brand Intelligence Monitor (BIM) is an enterprise intelligence system monitoring sponsored and branded content across 9 leading Singapore publishers (The Straits Times, CNA, The Business Times, Mothership, AsiaOne, Rice Media, MustShareNews, 8 Days, Vulcan Post) across 4 primary media channels (Website, Facebook, Instagram, Telegram).
+The Brand Intelligence Monitor (BIM) is an enterprise intelligence system monitoring sponsored and branded content across 9 leading Singapore publishers (The Straits Times, CNA, The Business Times, Mothership, AsiaOne, Rice Media, MustShareNews, 8 Days, Vulcan Post) across 5 supported media channels (Website, Telegram, Facebook, Instagram, TikTok).
+
+In preparation for BIM V3.0, the architecture has been refactored and simplified:
+- Meta Ads active ingestion and Huginn social discovery integrations have been completely removed.
+- Historical Meta Ads data has been safely archived in `branded_content.meta_ads_archive`, preserving all verified sponsor identities, classifications, and audit logs.
+- The 9 website Apify scrapers and Telegram scraper form the canonical 10 sources.
+- Core schema in `branded_content.sponsors` has been enhanced with forward-compatible nullable V3.0 social extensions (`native_post_id`, `native_url`, `author_id`, `author_name`, `sponsorship_evidence`, `disclosure_type`, `campaign_id`, `package_id`).
+- Package counting and multi-sponsor reporting have been fixed in the serving layer view `v_dashboard_content`.
 
 Over several iterations, multiple data tables, incremental synchronization scripts, review queues, and in-memory caches have been introduced. This comprehensive architectural audit was commissioned to establish ground truth across the entire system prior to any broad refactoring.
 
@@ -31,14 +38,14 @@ Over several iterations, multiple data tables, incremental synchronization scrip
  +----------------------------------------------------------------------------------------------------+
  |                                      1. DATA INGESTION STAGE                                       |
  +----------------------------------------------------------------------------------------------------+
- |  Apify Scrapers (Website 9 Publishers)  |  Apify Meta Ad Library Actor  |  Apify Telegram Scraper  |
- +-----------------------------------------+-------------------------------+--------------------------+
+ |  Apify Scrapers (Website 9 Publishers)              |  Apify Telegram Scraper                      |
+ +-----------------------------------------------------+----------------------------------------------+
                                               |
                                               v
  +----------------------------------------------------------------------------------------------------+
  |                                  2. RAW INGESTION EVIDENCE LAYER                                   |
  +----------------------------------------------------------------------------------------------------+
- |  `raw_ingestion.telegram_posts` (Physical Table: 17,563 rows)                                      |
+ |  `raw_ingestion.telegram_posts` (Physical Table)                                                   |
  |  - Raw unstructured Telegram message payload, views, forwards, media URLs, audit metadata          |
  |  - IMMUTABLE: Never deleted by operational deletes or HITL actions                                |
  +----------------------------------------------------------------------------------------------------+
@@ -47,42 +54,37 @@ Over several iterations, multiple data tables, incremental synchronization scrip
  +----------------------------------------------------------------------------------------------------+
  |                                  3. BIM AUTHORITATIVE CORE LAYER                                   |
  +----------------------------------------------------------------------------------------------------+
- |  `branded_content.sponsors` (2,918 rows)                                                           |
- |  - Canonical scraped content records (URL, title, text, published_at, raw sponsors, media)         |
+ |  `branded_content.sponsors`                                                                        |
+ |  - Canonical scraped content records with V3.0 social extensions (URL, title, text, published_at,   |
+ |    sponsors, native_post_id, native_url, author_id, author_name, evidence, campaign_id, package_id) |
  |                                                                                                    |
- |  `branded_content.meta` (54 rows)                                                                  |
- |  - Meta Ad Library metadata (ad_id, spend, reach, format, publisher platforms)                     |
+ |  `branded_content.meta_ads_archive`                                                                |
+ |  - Historical archive of retired Meta Ads records                                                  |
  |                                                                                                    |
- |  `branded_content.dictionary` (1,675 rows)                                                         |
+ |  `branded_content.dictionary`                                                                      |
  |  - Canonical sponsor master dictionary (`true_name`, `aliases`, `combined_name_pool`, industry)    |
  |                                                                                                    |
- |  `branded_content.industry_output` (2,981 rows)                                                    |
+ |  `branded_content.industry_output`                                                                 |
  |  - Model & HITL classifications (`resolved_sponsor_id`, `final_industry`, `confidence`, `method`)  |
  |                                                                                                    |
- |  `branded_content.publisher_config` (9 rows)                                                       |
+ |  `branded_content.publisher_config`                                                                |
  |  - Monitored publisher definitions, domain patterns, and operational status                        |
  +----------------------------------------------------------------------------------------------------+
                                               |
                                               v
  +----------------------------------------------------------------------------------------------------+
- |                                 4. DERIVED PHYSICAL SERVING LAYER                                  |
+ |                                 4. DERIVED SERVING & VIEW LAYER                                    |
  +----------------------------------------------------------------------------------------------------+
- |  `branded_content.dashboard_content` (2,990 rows)                                                  |
- |  - Platform-expanded serving table (Website, Facebook, Instagram, Telegram) + Package IDs         |
+ |  `branded_content.v_dashboard_content` (Authoritative Unified View)                                |
+ |  - Multi-sponsor partition fix: `io_deduped` partitioned by record_id and resolved_sponsor_id      |
+ |  - Package count fix: Nullable package_id without fallback, counted via COUNT(DISTINCT NULLIF(...))|
+ |  - Platform & format normalization (Website, Telegram, Facebook, Instagram, TikTok)               |
+ |  - Filters out deleted and archived Meta Ads records                                               |
  |                                                                                                    |
- |  `branded_content.dashboard_content_explorer` (2,917 rows)                                         |
- |  - 1:1 Content-level deduplicated table with aggregated platform/sponsor arrays                   |
- |                                                                                                    |
- |  `branded_content.dashboard_analysis_daily` (31,756 rows)                                          |
- |  - Pre-aggregated daily rollup by publisher, industry, sponsor, format, platform                  |
- |                                                                                                    |
- |  `branded_content.dashboard_review` (178 rows)                                                     |
+ |  `branded_content.dashboard_review`                                                                |
  |  - Operational review queue holding review flags and human approval status (`human_review_status`) |
  |                                                                                                    |
- |  `branded_content.dashboard_review_weekly` (121 rows)                                              |
- |  - Pre-aggregated weekly review metrics (new vs completed)                                        |
- |                                                                                                    |
- |  `branded_content.deleted_records` (0 rows)                                                        |
+ |  `branded_content.deleted_records`                                                                 |
  |  - Tombstone table storing metadata for records removed by human reviewers                         |
  +----------------------------------------------------------------------------------------------------+
                                               |
@@ -92,14 +94,15 @@ Over several iterations, multiple data tables, incremental synchronization scrip
  +----------------------------------------------------------------------------------------------------+
  |  FastAPI (`app.py`) + BigQuery Data Service (`bigquery_client.py`)                                  |
  |  - In-Memory TTLCache with process-local versioning                                                |
- |  - Review API Endpoints (`/api/review/*`) & Dashboard API Endpoints (`/api/dashboard/*`)           |
+ |  - Review API Endpoints (`/api/review/*`), Dashboard API Endpoints (`/api/dashboard/*`),          |
+ |    Pipeline Monitor Endpoints (`/api/monitor/*`)                                                   |
  +----------------------------------------------------------------------------------------------------+
                                               |
                                               v
  +----------------------------------------------------------------------------------------------------+
  |                                     6. USER INTERFACE LAYER                                        |
  +----------------------------------------------------------------------------------------------------+
- |  Main Intelligence Dashboard (`app.js`)  |  Review & HITL Workspace (`review.js`, `content.js`)    |
+ |  Main Intelligence Dashboard (`app.js`)  |  Review Workspace (`review.js`) | Pipeline Monitor UI   |
  +----------------------------------------------------------------------------------------------------+
 ```
 
@@ -134,52 +137,40 @@ A comprehensive live inspection of the BigQuery project `asiaone-generative-ai` 
 ```mermaid
 graph TD
     subgraph Ingestion["Ingestion & Raw Layer"]
-        A1[Apify Website Scrapers] --> T1[raw_ingestion.telegram_posts]
-        A2[Apify Meta Ad Library] --> B1[branded_content.sponsors]
-        A3[Apify Telegram Scraper] --> B1
-        A1 --> B1
-        A2 --> B2[branded_content.meta]
-        A1 & A2 & A3 --> LOG1[branded_content.ingestion_runs]
+        A1["Apify Website Scrapers (9 Publishers)"] --> B1["branded_content.sponsors"]
+        A2["Apify Telegram Scraper"] --> T1["raw_ingestion.telegram_posts"]
+        A2 --> B1
+        A1 & A2 --> LOG1["branded_content.ingestion_runs"]
     end
 
     subgraph Authoritative["Authoritative Master Layer"]
-        B1 & B2 --> IO[branded_content.industry_output]
-        DICT[branded_content.dictionary] --> IO
-        CFG[branded_content.publisher_config]
+        B1 --> IO["branded_content.industry_output"]
+        DICT["branded_content.dictionary"] --> IO
+        CFG["branded_content.publisher_config"]
+        ARCH["branded_content.meta_ads_archive"]
     end
 
-    subgraph Serving["Derived Physical Serving Layer"]
-        B1 & B2 & IO --> DC[branded_content.dashboard_content]
-        DC --> DCE[branded_content.dashboard_content_explorer]
-        DC --> DAD[branded_content.dashboard_analysis_daily]
-        IO & B1 --> DR[branded_content.dashboard_review]
-        IO & B1 --> DRQ[branded_content.dashboard_review_queue]
-        DR --> DRW[branded_content.dashboard_review_weekly]
+    subgraph Serving["Derived Serving & Review Layer"]
+        B1 & IO --> VDC["branded_content.v_dashboard_content"]
+        IO & B1 --> DR["branded_content.dashboard_review"]
     end
 
     subgraph Tombstone["Tombstone Layer"]
-        HITL_DEL[HITL Delete Action] --> DEL[branded_content.deleted_records]
-        DEL -.->|Excludes records during refresh| DC
-        DEL -.->|Excludes records during refresh| DR
+        HITL_DEL["HITL Delete Action"] --> DEL["branded_content.deleted_records"]
+        DEL -.->|Excludes records during serving| VDC
+        DEL -.->|Excludes records during serving| DR
     end
 
     subgraph HITL["Human-in-the-Loop Feedback Loop"]
-        HITL_SAVE[HITL Save Resolution] -->|1. Inserts/Updates Sponsor| DICT
+        HITL_SAVE["HITL Save Resolution"] -->|1. Inserts/Updates Sponsor| DICT
         HITL_SAVE -->|2. Inserts Resolution Method='human_review%'| IO
-        HITL_SAVE -->|3. Syncs Record| DC
-        HITL_SAVE -->|4. Syncs Explorer| DCE
-        HITL_SAVE -->|5. Recalculates Packages| DC
-        HITL_SAVE -->|6. Updates Review Row| DR
-        HITL_SAVE -->|7. Updates Queue Row| DRQ
-        HITL_SAVE -->|8. Refreshes Daily Aggs| DAD
-        HITL_SAVE -->|9. Refreshes Weekly Aggs| DRW
+        HITL_SAVE -->|3. Updates Review Row| DR
     end
 
     subgraph Backend["FastAPI Backend APIs"]
-        DC --> API_DASH[/api/dashboard/*]
-        DAD --> API_PUB[/api/dashboard/publishers]
-        DR --> API_REV[/api/review/*]
-        DICT --> API_SPON[/api/review/sponsors/*]
+        VDC --> API_DASH["/api/dashboard/*"]
+        DR --> API_REV["/api/review/*"]
+        DICT --> API_SPON["/api/review/sponsors/*"]
     end
 ```
 
@@ -375,19 +366,18 @@ Operational content deletion follows a strict soft-delete/tombstone pattern:
 
 ---
 
-## 11. Sponsored Package Business Logic & Sliding Window Algorithm
+## 11. Sponsored Package Business Logic & Package Counting Accuracy
 
-A **Sponsored Package** represents an integrated cross-platform campaign by a sponsor with a publisher across $\ge 2$ distinct media channels (e.g. Website + Facebook/Instagram).
+A **Sponsored Package** represents an integrated cross-platform campaign by a sponsor with a publisher across 2 or more distinct media channels (e.g. Website + Telegram, or future Facebook / Instagram / TikTok).
 
-### The Anchored 30-Day Sliding Window Algorithm:
-1. Group records by `(publisher, sponsor_key)`.
-2. Filter for records spanning at least 2 distinct platforms in `('Website', 'Facebook', 'Instagram', 'Telegram')` within 30 days of each other.
-3. Apply JavaScript UDF `compute_anchored_windows` in BigQuery:
-   - Anchor the first window at the earliest published date $T_0$.
-   - Any content published between $T_0$ and $T_0 + 30	ext{ days}$ belongs to package window $W_0$.
-   - The first content item appearing at $T_1 > T_0 + 30	ext{ days}$ anchors the next package window $W_1$.
-4. Generate deterministic, collision-free Package ID:
-   $$	ext{package\_id} = 	ext{'pkg\_'} + 	ext{MD5}(	ext{sponsor\_key} \,\|\, 	ext{publisher} \,\|\, W_{	ext{start}})$$
+### Package Counting Fix in V3.0 Baseline:
+In earlier iterations, `v_dashboard_content` fell back to `COALESCE(s.package_id, s.record_id) AS package_id`, which mistakenly caused every single-article sponsored post to be counted as a unique package. In the V3.0 baseline:
+1. `package_id` is strictly nullable in `v_dashboard_content` (`s.package_id AS package_id`).
+2. All dashboard package aggregations explicitly calculate package counts via:
+   ```sql
+   COUNT(DISTINCT NULLIF(TRIM(package_id), ''))
+   ```
+3. Articles without an assigned package do not inflate package metrics, ensuring 100% reporting accuracy.
 
 ---
 

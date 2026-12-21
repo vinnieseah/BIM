@@ -2378,113 +2378,14 @@ _HUGINN_RATE_CACHE: TTLCache = TTLCache(maxsize=4, ttl=300)
 
 
 def _fetch_huginn_missed_content_rate(client: bigquery.Client) -> dict[str, Any]:
-    """Compute Observed Apify Missed-Content Rate strictly over comparable publisher & Huginn date coverage."""
-    if "rate" in _HUGINN_RATE_CACHE:
-        return _HUGINN_RATE_CACHE["rate"]
-
-    sql = f"""
-    WITH h_pubs AS (
-      SELECT
-        CASE
-          WHEN LOWER(publisher) IN ('asiaone', 'asiaone.com') THEN 'AsiaOne'
-          WHEN LOWER(publisher) IN ('straitstimes', 'the straits times', 'st', 'straitstimes.com') THEN 'The Straits Times'
-          WHEN LOWER(publisher) IN ('cna', 'channelnewsasia', 'cna luxury', 'cnaluxury') THEN 'CNA'
-          WHEN LOWER(publisher) IN ('mothership', 'mothership.sg') THEN 'Mothership'
-          WHEN LOWER(publisher) IN ('mustsharenews', 'mustsharenews.com') THEN 'MustShareNews'
-          WHEN LOWER(publisher) IN ('businesstimes', 'the business times', 'bt') THEN 'The Business Times'
-          WHEN LOWER(publisher) IN ('vulcanpost', 'vulcan post') THEN 'Vulcan Post'
-          WHEN LOWER(publisher) IN ('ricemedia', 'rice media') THEN 'RICE Media'
-          WHEN LOWER(publisher) IN ('8days', '8 days') THEN '8days'
-          ELSE NULL
-        END AS canon_pub,
-        MIN(published_at) AS h_min,
-        MAX(published_at) AS h_max,
-        COUNT(*) AS h_rows
-      FROM `{PROJECT_ID}.huginn_social_monitoring.mastertable_articles`
-      WHERE published_at >= TIMESTAMP('2025-12-31 16:00:00+00')
-      GROUP BY 1
-      HAVING canon_pub IS NOT NULL
-    ),
-    s_live AS (
-      SELECT
-        s.record_id,
-        s.publisher,
-        LOWER(REGEXP_REPLACE(SPLIT(SPLIT(COALESCE(s.content_url, ''), '?')[SAFE_OFFSET(0)], '#')[SAFE_OFFSET(0)], r'^(https?://)?(www\\.|m\\.)?|/$', '')) AS norm_url,
-        s.published_at,
-        (
-          s.scraped_at >= TIMESTAMP('2026-11-16 16:20:00+00')
-          AND s.scraped_at <= TIMESTAMP('2026-11-16 17:00:00+00')
-        ) AS is_huginn_batch
-      FROM `{PROJECT_ID}.{DATASET_ID}.sponsors` s
-      WHERE s.published_at >= TIMESTAMP('2025-12-31 16:00:00+00')
-        AND ('website' IN UNNEST(s.source_platform))
-        AND s.deleted_at IS NULL
-    )
-    SELECT
-      hp.canon_pub AS publisher,
-      hp.h_rows,
-      FORMAT_TIMESTAMP('%Y-%m-%d', hp.h_min, 'Asia/Singapore') AS coverage_start_sgt,
-      FORMAT_TIMESTAMP('%Y-%m-%d', hp.h_max, 'Asia/Singapore') AS coverage_end_sgt,
-      COUNT(DISTINCT IF(s.published_at BETWEEN hp.h_min AND hp.h_max, s.norm_url, NULL)) AS comparable_total_articles,
-      COUNT(DISTINCT IF(NOT s.is_huginn_batch AND s.published_at BETWEEN hp.h_min AND hp.h_max, s.norm_url, NULL)) AS comparable_apify_articles,
-      COUNT(DISTINCT IF(s.is_huginn_batch AND s.published_at BETWEEN hp.h_min AND hp.h_max, s.norm_url, NULL)) AS comparable_huginn_only_articles
-    FROM h_pubs hp
-    LEFT JOIN s_live s ON s.publisher = hp.canon_pub
-    GROUP BY 1, 2, 3, 4
-    ORDER BY comparable_total_articles DESC, publisher ASC
-    """
-    try:
-        rows = [dict(r) for r in client.query(sql).result()]
-        covered_pubs = set()
-        by_pub: list[dict[str, Any]] = []
-        tot_all = 0
-        apify_all = 0
-        huginn_all = 0
-        for row in rows:
-            pub = str(row.get("publisher") or "")
-            covered_pubs.add(pub)
-            tot = int(row.get("comparable_total_articles") or 0)
-            apf = int(row.get("comparable_apify_articles") or 0)
-            hug = int(row.get("comparable_huginn_only_articles") or 0)
-            tot_all += tot
-            apify_all += apf
-            huginn_all += hug
-            by_pub.append(
-                {
-                    "publisher": pub,
-                    "huginn_articles": int(row.get("h_rows") or 0),
-                    "coverage_start_sgt": row.get("coverage_start_sgt"),
-                    "coverage_end_sgt": row.get("coverage_end_sgt"),
-                    "comparable_total_articles": tot,
-                    "comparable_apify_articles": apf,
-                    "comparable_huginn_only_articles": hug,
-                    "missed_rate_pct": round((hug / tot) * 100.0, 2) if tot > 0 else None,
-                }
-            )
-        all_web_pubs = [c["publisher"] for c in EXPECTED_SOURCES if c["source_type"] == "website"]
-        excluded_pubs = [p for p in all_web_pubs if p not in covered_pubs]
-        payload = {
-            "available": bool(by_pub),
-            "definition": "verified Huginn-only sponsored articles / distinct confirmed sponsored articles from Apify or Huginn within each publisher's overlapping Huginn coverage dates",
-            "comparable_publishers_count": len(by_pub),
-            "comparable_total_articles": tot_all if tot_all > 0 else None,
-            "comparable_apify_articles": apify_all if tot_all > 0 else None,
-            "comparable_huginn_only_articles": huginn_all if tot_all > 0 else None,
-            "missed_rate_pct": round((huginn_all / tot_all) * 100.0, 2) if tot_all > 0 else None,
-            "by_publisher": by_pub,
-            "excluded_no_huginn_coverage": excluded_pubs,
-        }
-        _HUGINN_RATE_CACHE["rate"] = payload
-        return payload
-    except Exception as exc:
-        logger.warning("Could not compute Huginn comparable missed-content rate: %s", _sanitize_log_text(exc))
-        return {
-            "available": False,
-            "definition": "Comparable Huginn coverage rate unavailable.",
-            "missed_rate_pct": None,
-            "by_publisher": [],
-            "excluded_no_huginn_coverage": [],
-        }
+    """Huginn discovery integration retired for BIM V3.0."""
+    return {
+        "available": False,
+        "definition": "Huginn discovery integration retired.",
+        "missed_rate_pct": None,
+        "by_publisher": [],
+        "excluded_no_huginn_coverage": [],
+    }
 
 
 def fetch_monitor_overview(

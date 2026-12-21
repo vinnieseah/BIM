@@ -610,8 +610,8 @@ def enrich_telegram_sponsors_from_cta_articles(
 ) -> int:
     """
     When a sponsored Telegram post has empty `sponsors_raw` and contains a CTA link
-    whose resolved destination matches a known website article or Huginn social-linked
-    article with explicit sponsor attribution, inherit those canonical sponsor labels cleanly.
+    whose resolved destination matches a known website article
+    with explicit sponsor attribution, inherit those canonical sponsor labels cleanly.
     """
     if not telegram_rows or (not reference_rows and not extra_url_sponsors):
         return 0

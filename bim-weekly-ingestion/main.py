@@ -1,4 +1,4 @@
-"""CLI Entrypoint for BIM Sponsored-Content Ingestion Pipeline (Website + Meta + Telegram)."""
+"""CLI Entrypoint for BIM Sponsored-Content Ingestion Pipeline (Website + Telegram)."""
 
 from __future__ import annotations
 
@@ -14,30 +14,18 @@ from apify_client import ApifyAuthError, ApifyClient, ApifyUsageLimitError
 from bigquery_client import BQClient
 from config import (
     DEFAULT_DATASET_ID,
-    DEFAULT_META_TABLE,
     DEFAULT_PROJECT_ID,
     DEFAULT_SPONSORS_TABLE,
-    META_TASK_ID,
     SGT_TZ,
     TELEGRAM_TASK_ID,
     WEBSITE_TASKS,
 )
-from date_windows import (
-    get_meta_refresh_datetime_window,
-    get_weekly_datetime_window,
-)
-from huginn_discovery import (
-    DEFAULT_HUGINN_LOOKBACK_DAYS,
-    DEFAULT_HUGINN_TABLE,
-    run_huginn_discovery,
-)
+from date_windows import get_weekly_datetime_window
 from ingestion_stats import (
     SPONSORS_BUSINESS_FIELDS,
-    classify_meta_records,
     classify_records,
     format_ingestion_summary_report,
 )
-from meta_pipeline import run_meta_pipeline
 from telegram_pipeline import run_telegram_pipeline
 from website_pipeline import run_website_pipeline
 
@@ -100,29 +88,6 @@ def parse_args() -> argparse.Namespace:
         default=os.environ.get("EXECUTION_TYPE"),
         help="Execution classification (scheduled, manual_backfill, retry, preflight_only, dry_run, verification)",
     )
-    parser.add_argument(
-        "--disable-huginn-discovery",
-        action="store_true",
-        default=os.environ.get("BIM_ENABLE_HUGINN_DISCOVERY", "true").lower() in ("false", "0", "no"),
-        help="Skip supplementary Huginn BigQuery sponsored-content discovery",
-    )
-    parser.add_argument(
-        "--force-huginn-discovery",
-        action="store_true",
-        default=os.environ.get("BIM_FORCE_HUGINN_DISCOVERY", "false").lower() in ("true", "1", "yes"),
-        help="Explicitly enable Huginn discovery on an ad-hoc manual/recovery run",
-    )
-    parser.add_argument(
-        "--huginn-lookback-days",
-        type=int,
-        default=DEFAULT_HUGINN_LOOKBACK_DAYS,
-        help=f"Extra lookback days prior to window_start for Huginn BigQuery discovery (default: {DEFAULT_HUGINN_LOOKBACK_DAYS})",
-    )
-    parser.add_argument(
-        "--huginn-table",
-        default=DEFAULT_HUGINN_TABLE,
-        help=f"Huginn BigQuery source table or view (default: {DEFAULT_HUGINN_TABLE})",
-    )
     return parser.parse_args()
 
 
@@ -134,15 +99,14 @@ def to_utc_timestamp_str(dt: datetime) -> str:
 
 
 def all_configured_task_ids() -> list[str]:
-    return [*WEBSITE_TASKS.values(), META_TASK_ID, TELEGRAM_TASK_ID]
+    return [*WEBSITE_TASKS.values(), TELEGRAM_TASK_ID]
 
 
 def evaluate_collection_failures(
     website_stats: dict[str, Any],
-    meta_error: str | None,
     telegram_error: str | None,
 ) -> tuple[list[str], int]:
-    """Identify per-source failures across the 9 website, 1 Meta, and 1 Telegram tasks."""
+    """Identify per-source failures across the 9 website and 1 Telegram tasks."""
     failures: list[str] = []
     publishers = website_stats.get("publishers") or {}
     for pub_name, st in publishers.items():
@@ -153,11 +117,9 @@ def evaluate_collection_failures(
         for pub_name in WEBSITE_TASKS:
             if pub_name not in publishers:
                 failures.append(f"website:{pub_name}: {website_stats['fatal_error']}")
-    if meta_error:
-        failures.append(f"meta: {meta_error}")
     if telegram_error:
         failures.append(f"telegram: {telegram_error}")
-    total_sources = len(WEBSITE_TASKS) + 2
+    total_sources = len(WEBSITE_TASKS) + 1
     return failures, total_sources
 
 
@@ -174,28 +136,6 @@ def _infer_execution_type(args: argparse.Namespace, is_dry_run: bool, is_preflig
     return "scheduled"
 
 
-def should_run_huginn_discovery(
-    execution_type: str,
-    args: argparse.Namespace,
-    *,
-    is_dry_run: bool,
-    is_preflight: bool,
-) -> tuple[bool, str]:
-    """Restrict automatic Huginn discovery strictly to normal scheduled weekly runs."""
-    if is_preflight:
-        return False, "Preflight-only execution skips Huginn discovery."
-    if getattr(args, "disable_huginn_discovery", False):
-        return False, "Huginn discovery explicitly disabled."
-    if getattr(args, "force_huginn_discovery", False) or execution_type == "huginn_backfill_recovery":
-        return True, "Explicit manual Huginn discovery mode enabled."
-    if is_dry_run or execution_type != "scheduled":
-        return (
-            False,
-            f"Huginn weekly discovery is restricted to normal scheduled weekly runs (skipped for {execution_type}).",
-        )
-    return True, "Normal scheduled weekly collection."
-
-
 def _build_ingestion_telemetry(
     *,
     pipeline_run_id: str,
@@ -203,15 +143,13 @@ def _build_ingestion_telemetry(
     execution_type: str,
     duration_s: float,
     website_stats: dict[str, Any],
-    meta_stats: dict[str, Any],
     telegram_stats: dict[str, Any],
     telegram_apify_meta: dict[str, Any],
     existing_sponsors_map: dict[str, dict[str, Any]],
     bq_stats: dict[str, Any] | None,
-    huginn_stats: dict[str, Any] | None = None,
     apify_usage_limits: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build consolidated structured telemetry_json across all 11 required BIM sources."""
+    """Build consolidated structured telemetry_json across all 10 active BIM sources."""
     sources: dict[str, Any] = {}
     web_pubs = website_stats.get("publishers") or {}
 
@@ -267,47 +205,6 @@ def _build_ingestion_telemetry(
             "error": st.get("error"),
         }
 
-    meta_raw_status = str(meta_stats.get("status", "SUCCESS")).upper()
-    if meta_raw_status in ("NOT_RUN", "SKIPPED", "UNAVAILABLE"):
-        meta_norm_status = meta_raw_status
-        meta_not_run = True
-    else:
-        meta_not_run = False
-        meta_norm_status = (
-            "FAILED"
-            if meta_raw_status == "FAILED"
-            else ("SUCCEEDED_ZERO" if meta_stats.get("raw", 0) == 0 else "SUCCEEDED")
-        )
-    sources["Meta Ads"] = {
-        "source_type": "meta",
-        "task_id": meta_stats.get("apify_task_id") or META_TASK_ID,
-        "apify_run_id": meta_stats.get("apify_run_id"),
-        "apify_dataset_id": meta_stats.get("apify_dataset_id"),
-        "apify_actor_id": meta_stats.get("apify_actor_id"),
-        "apify_status": meta_stats.get("apify_status"),
-        "status": meta_norm_status,
-        "duration_s": meta_stats.get("duration_s"),
-        "usage_usd": meta_stats.get("usage_usd"),
-        "raw_items": None if meta_not_run else meta_stats.get("raw", 0),
-        "parsed_items": None if meta_not_run else meta_stats.get("parsed_items", meta_stats.get("valid", 0)),
-        "eligible_sponsored": None if meta_not_run else meta_stats.get("eligible_sponsored", meta_stats.get("valid", 0)),
-        "new_records": None if meta_not_run else meta_stats.get("added", 0),
-        "updated_records": None if meta_not_run else meta_stats.get("updated", 0),
-        "unchanged_records": None if meta_not_run else meta_stats.get("unchanged", 0),
-        "duplicates": None if meta_not_run else meta_stats.get("incoming_duplicates", 0),
-        "filtered_rejected": None if meta_not_run else meta_stats.get("skipped", 0),
-        "invalid_dates": None if meta_not_run else meta_stats.get("invalid_dates", 0),
-        "outside_window": None if meta_not_run else meta_stats.get("outside_window_rejected", 0),
-        "missing_titles": None if meta_not_run else meta_stats.get("missing_titles", 0),
-        "missing_urls": None if meta_not_run else meta_stats.get("missing_urls", 0),
-        "missing_original_sponsors": None if meta_not_run else meta_stats.get("missing_original_sponsors", 0),
-        "malformed_sponsor_labels": None if meta_not_run else meta_stats.get("malformed_sponsor_labels", 0),
-        "excessive_text_sponsor_labels": None if meta_not_run else meta_stats.get("excessive_text_sponsor_labels", 0),
-        "earliest_valid_pub_sgt": meta_stats.get("earliest_valid_pub_sgt"),
-        "latest_valid_pub_sgt": meta_stats.get("latest_valid_pub_sgt"),
-        "error": meta_stats.get("error"),
-    }
-
     tg_raw_status = str(telegram_stats.get("status", "SUCCESS")).upper()
     if tg_raw_status in ("NOT_RUN", "SKIPPED", "UNAVAILABLE"):
         tg_norm_status = tg_raw_status
@@ -354,7 +251,7 @@ def _build_ingestion_telemetry(
     cost_values = [s.get("usage_usd") for s in sources.values() if isinstance(s.get("usage_usd"), (int, float))]
     executed_sources = [s for s in sources.values() if s.get("status") not in ("NOT_RUN", "SKIPPED", "UNAVAILABLE")]
     return {
-        "schema_version": "2.5",
+        "schema_version": "3.0",
         "ingestion": {
             "pipeline_run_id": pipeline_run_id,
             "workflow_execution_id": workflow_execution_id,
@@ -368,7 +265,6 @@ def _build_ingestion_telemetry(
             "apify_usage_limits": apify_usage_limits or {},
         },
         "sources": sources,
-        "huginn_discovery": huginn_stats or {"enabled": False, "status": "SKIPPED"},
     }
 
 
@@ -380,10 +276,7 @@ def _write_failure_audit(
     mode: str,
     reporting_start_dt: datetime,
     reporting_end_dt: datetime,
-    meta_start_dt: datetime,
-    meta_end_dt: datetime,
     website_stats: dict[str, Any],
-    meta_stats: dict[str, Any],
     telegram_stats: dict[str, Any],
     status: str,
     started_at_iso: str,
@@ -401,10 +294,7 @@ def _write_failure_audit(
         "mode": mode,
         "window_start": to_utc_timestamp_str(reporting_start_dt),
         "window_end": to_utc_timestamp_str(reporting_end_dt),
-        "meta_window_start": to_utc_timestamp_str(meta_start_dt),
-        "meta_window_end": to_utc_timestamp_str(meta_end_dt),
         "website_stats_json": json.dumps(website_stats, ensure_ascii=False),
-        "meta_stats_json": json.dumps(meta_stats, ensure_ascii=False),
         "telegram_stats_json": json.dumps(telegram_stats, ensure_ascii=False),
         "status": status,
         "started_at": started_at_iso,
@@ -432,7 +322,7 @@ def main() -> int:
     execution_type = _infer_execution_type(args, is_dry_run, is_preflight)
 
     print("==================================================")
-    print("BIM INGESTION PIPELINE (Website + Meta + Telegram)")
+    print("BIM INGESTION PIPELINE (Website + Telegram)")
     print(f"Pipeline Run ID: {pipeline_run_id}")
     print(f"Mode:            {mode.upper()}{' (DRY-RUN)' if is_dry_run else ''}{' (PREFLIGHT-ONLY)' if is_preflight else ''}")
     print(f"Target Dataset:  {args.project}.{args.dataset}")
@@ -442,10 +332,8 @@ def main() -> int:
 
     exec_d = date.fromisoformat(args.exec_date) if args.exec_date else None
     reporting_start_dt, reporting_end_dt = get_weekly_datetime_window(exec_d)
-    meta_start_dt, meta_end_dt = reporting_start_dt, reporting_end_dt
 
     website_stats: dict[str, Any] = {"raw": 0, "valid": 0, "incoming_duplicates": 0, "skipped": 0, "publishers": {}}
-    meta_stats: dict[str, Any] = {"raw": 0, "valid": 0, "incoming_duplicates": 0, "skipped": 0}
     telegram_stats: dict[str, Any] = {
         "raw_returned": 0,
         "raw_new": 0,
@@ -456,7 +344,7 @@ def main() -> int:
         "skipped": 0,
     }
     telegram_apify_meta: dict[str, str] = {}
-    empty_runs_summary = {"website_publishers": {}, "meta": {}, "telegram": {}}
+    empty_runs_summary = {"website_publishers": {}, "telegram": {}}
 
     bq: BQClient | None = None
     try:
@@ -484,7 +372,6 @@ def main() -> int:
                 execution_type=execution_type,
                 duration_s=duration_s,
                 website_stats={**website_stats, "fatal_error": err_msg},
-                meta_stats={**meta_stats, "status": "FAILED", "error": err_msg},
                 telegram_stats={**telegram_stats, "status": "FAILED", "error": err_msg},
                 telegram_apify_meta=telegram_apify_meta,
                 existing_sponsors_map={},
@@ -498,10 +385,7 @@ def main() -> int:
                 mode=mode,
                 reporting_start_dt=reporting_start_dt,
                 reporting_end_dt=reporting_end_dt,
-                meta_start_dt=meta_start_dt,
-                meta_end_dt=meta_end_dt,
                 website_stats=website_stats,
-                meta_stats=meta_stats,
                 telegram_stats=telegram_stats,
                 status="FAILED",
                 started_at_iso=started_at_iso,
@@ -523,7 +407,6 @@ def main() -> int:
                 execution_type=execution_type,
                 duration_s=duration_s,
                 website_stats={**website_stats, "fatal_error": err_msg},
-                meta_stats={**meta_stats, "status": "FAILED", "error": err_msg},
                 telegram_stats={**telegram_stats, "status": "FAILED", "error": err_msg},
                 telegram_apify_meta=telegram_apify_meta,
                 existing_sponsors_map={},
@@ -536,10 +419,7 @@ def main() -> int:
                 mode=mode,
                 reporting_start_dt=reporting_start_dt,
                 reporting_end_dt=reporting_end_dt,
-                meta_start_dt=meta_start_dt,
-                meta_end_dt=meta_end_dt,
                 website_stats=website_stats,
-                meta_stats=meta_stats,
                 telegram_stats=telegram_stats,
                 status="FAILED",
                 started_at_iso=started_at_iso,
@@ -561,7 +441,6 @@ def main() -> int:
                 execution_type=execution_type,
                 duration_s=duration_s,
                 website_stats={**website_stats, "fatal_error": err_msg},
-                meta_stats={**meta_stats, "status": "FAILED", "error": err_msg},
                 telegram_stats={**telegram_stats, "status": "FAILED", "error": err_msg},
                 telegram_apify_meta=telegram_apify_meta,
                 existing_sponsors_map={},
@@ -574,10 +453,7 @@ def main() -> int:
                 mode=mode,
                 reporting_start_dt=reporting_start_dt,
                 reporting_end_dt=reporting_end_dt,
-                meta_start_dt=meta_start_dt,
-                meta_end_dt=meta_end_dt,
                 website_stats=website_stats,
-                meta_stats=meta_stats,
                 telegram_stats=telegram_stats,
                 status="FAILED",
                 started_at_iso=started_at_iso,
@@ -589,14 +465,7 @@ def main() -> int:
             )
         return 1
 
-    longest_active_start = bq.fetch_longest_active_meta_start(reporting_start_dt.date())
-    meta_start_dt, meta_end_dt = get_meta_refresh_datetime_window(
-        exec_date=exec_d,
-        earliest_active_date=longest_active_start,
-    )
-
-    print(f"Reporting Window (SGT):   {reporting_start_dt.isoformat()} -> {reporting_end_dt.isoformat()}")
-    print(f"Meta Refresh Window(SGT): {meta_start_dt.isoformat()} -> {meta_end_dt.isoformat()}\n")
+    print(f"Reporting Window (SGT):   {reporting_start_dt.isoformat()} -> {reporting_end_dt.isoformat()}\n")
 
     if is_preflight:
         list(bq.client.query(f"SELECT COUNT(1) AS n FROM `{args.project}.{args.dataset}.{DEFAULT_SPONSORS_TABLE}`").result())
@@ -611,30 +480,21 @@ def main() -> int:
     print(f"Fetched {len(existing_raw_telegram_ids)} existing raw Telegram post_ids from raw_ingestion.telegram_posts.\n")
 
     website_sponsors: list[dict[str, Any]] = []
-    meta_sponsors: list[dict[str, Any]] = []
-    meta_records: list[dict[str, Any]] = []
     telegram_raw_rows: list[dict[str, Any]] = []
     telegram_sponsors: list[dict[str, Any]] = []
 
-    meta_error: str | None = None
     telegram_error: str | None = None
     auth_error_seen: str | None = None
     limit_error_seen: str | None = None
 
-    print("Executing Website scrapers, Meta Ads scraper, and Telegram scraper in parallel...")
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
+    print("Executing Website scrapers and Telegram scraper in parallel...")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
         fut_web = executor.submit(
             run_website_pipeline,
             apify_client=apify,
             window_start=reporting_start_dt,
             window_end=reporting_end_dt,
             max_workers=args.concurrency,
-        )
-        fut_meta = executor.submit(
-            run_meta_pipeline,
-            apify_client=apify,
-            window_start=meta_start_dt,
-            window_end=meta_end_dt,
         )
         fut_telegram = executor.submit(
             run_telegram_pipeline,
@@ -657,24 +517,6 @@ def main() -> int:
             print(f"ERROR: Website pipeline failed: {website_stats['fatal_error']}")
 
         try:
-            meta_sponsors, meta_records, meta_stats = fut_meta.result()
-        except ApifyUsageLimitError as exc:
-            limit_error_seen = str(exc)
-            meta_error = apify._sanitize(str(exc))
-            meta_stats["status"] = "FAILED"
-            meta_stats["error"] = meta_error
-        except ApifyAuthError as exc:
-            auth_error_seen = str(exc)
-            meta_error = apify._sanitize(str(exc))
-            meta_stats["status"] = "FAILED"
-            meta_stats["error"] = meta_error
-        except Exception as exc:
-            meta_error = apify._sanitize(str(exc))
-            meta_stats["status"] = "FAILED"
-            meta_stats["error"] = meta_error
-            print(f"ERROR: Meta pipeline failed: {meta_error}")
-
-        try:
             telegram_raw_rows, telegram_sponsors, telegram_stats, telegram_apify_meta = fut_telegram.result()
         except ApifyUsageLimitError as exc:
             limit_error_seen = str(exc)
@@ -692,75 +534,20 @@ def main() -> int:
             telegram_stats["error"] = telegram_error
             print(f"ERROR: Telegram pipeline failed: {telegram_error}")
 
-    source_failures, total_sources = evaluate_collection_failures(website_stats, meta_error, telegram_error)
+    source_failures, total_sources = evaluate_collection_failures(website_stats, telegram_error)
 
     print("\nFetching existing target records from BigQuery for statistics classification...")
     existing_sponsors_map = bq.fetch_existing_records_map(DEFAULT_SPONSORS_TABLE)
-    existing_meta_map = bq.fetch_existing_records_map(DEFAULT_META_TABLE)
-    deleted_ids, deleted_urls = (
-        bq.fetch_deleted_record_ids()
-        if hasattr(bq, "fetch_deleted_record_ids")
-        else (set(), set())
-    )
-
-    huginn_sponsors: list[dict[str, Any]] = []
-    huginn_social_hints: dict[str, list[str]] = {}
-    run_huginn, huginn_gate_reason = should_run_huginn_discovery(
-        execution_type,
-        args,
-        is_dry_run=is_dry_run,
-        is_preflight=is_preflight,
-    )
-    huginn_stats: dict[str, Any] = {"enabled": False, "status": "SKIPPED", "skip_reason": huginn_gate_reason}
-    if run_huginn:
-        try:
-            print("Running supplementary Huginn BigQuery sponsored-content discovery (read-only)...")
-            huginn_sponsors, huginn_stats = run_huginn_discovery(
-                bq_client=getattr(bq, "client", None),
-                window_start_utc=reporting_start_dt,
-                window_end_utc=reporting_end_dt,
-                existing_sponsors_map=existing_sponsors_map,
-                current_website_rows=website_sponsors,
-                deleted_ids=deleted_ids,
-                deleted_urls=deleted_urls,
-                project_id=args.project,
-                huginn_table=getattr(args, "huginn_table", DEFAULT_HUGINN_TABLE),
-                lookback_days=int(getattr(args, "huginn_lookback_days", DEFAULT_HUGINN_LOOKBACK_DAYS)),
-                out_social_hints=huginn_social_hints,
-            )
-            huginn_stats["cta_recovery_hints_count"] = len(huginn_social_hints)
-            print(
-                f"Huginn discovery {huginn_stats.get('status')}: "
-                f"Method A (confirmed={huginn_stats.get('method_a_confirmed', 0)}), "
-                f"Method B (posts={huginn_stats.get('method_b_total_posts_discovered', 0)}, "
-                f"links={huginn_stats.get('method_b_related_links_created', 0)}), "
-                f"total_recovered_records={len(huginn_sponsors)}"
-            )
-        except Exception as exc:
-            print(f"[WARNING] Supplementary Huginn discovery failed, continuing primary pipeline: {exc}")
-            huginn_sponsors = []
-            huginn_social_hints = {}
-            huginn_stats = {
-                "enabled": True,
-                "status": "FAILED",
-                "error": str(exc),
-                "method_a_confirmed": 0,
-                "method_b_total_posts_discovered": 0,
-                "method_b_related_links_created": 0,
-            }
-    else:
-        print(f"Skipping Huginn discovery: {huginn_gate_reason}")
 
     from normalizers.telegram_normalizer import enrich_telegram_sponsors_from_cta_articles
     from ingestion_stats import evaluate_sponsor_extraction_quality
 
     # Measure CTA-recoverable Telegram sponsor attribution on a copy without overwriting
-    # original Telegram sponsors_raw provenance (BIMV22Matcher inherits CTA hints in industry_output).
+    # original Telegram sponsors_raw provenance
     tg_cta_preview = [dict(r) for r in telegram_sponsors]
     tg_cta_matchable = enrich_telegram_sponsors_from_cta_articles(
         tg_cta_preview,
-        website_sponsors + huginn_sponsors + list(existing_sponsors_map.values()),
-        extra_url_sponsors=huginn_social_hints,
+        website_sponsors + list(existing_sponsors_map.values()),
     )
     telegram_stats["cta_matchable_records"] = tg_cta_matchable
     if tg_cta_matchable:
@@ -772,22 +559,12 @@ def main() -> int:
         )
 
     combined_sponsors_map: dict[str, dict[str, Any]] = {}
-    for rec in website_sponsors + meta_sponsors + telegram_sponsors:
+    for rec in website_sponsors + telegram_sponsors:
         rec_id = rec["record_id"]
         if rec_id not in combined_sponsors_map or (rec.get("scraped_at") or "") >= (
             combined_sponsors_map[rec_id].get("scraped_at") or ""
         ):
             combined_sponsors_map[rec_id] = rec
-    for rec in huginn_sponsors:
-        rec_id = rec["record_id"]
-        if rec_id not in combined_sponsors_map:
-            combined_sponsors_map[rec_id] = rec
-        else:
-            existing_rc = list(combined_sponsors_map[rec_id].get("related_content") or [])
-            new_rc = list(rec.get("related_content") or [])
-            if new_rc:
-                merged_rc = {r["related_record_id"]: r for r in existing_rc + new_rc if r.get("related_record_id")}
-                combined_sponsors_map[rec_id]["related_content"] = list(merged_rc.values())
 
     final_sponsors_list = list(combined_sponsors_map.values())
 
@@ -796,22 +573,6 @@ def main() -> int:
         existing_rows_map=existing_sponsors_map,
         business_fields=SPONSORS_BUSINESS_FIELDS,
     )
-    hug_added, hug_updated, hug_unchanged = classify_records(
-        incoming_rows=huginn_sponsors,
-        existing_rows_map=existing_sponsors_map,
-        business_fields=SPONSORS_BUSINESS_FIELDS,
-    )
-    if isinstance(huginn_stats, dict) and huginn_stats.get("enabled"):
-        huginn_stats["added"] = hug_added
-        huginn_stats["updated"] = hug_updated
-        huginn_stats["unchanged"] = hug_unchanged
-
-    meta_added, meta_updated, meta_unchanged = classify_meta_records(
-        incoming_meta_records=meta_records,
-        incoming_meta_sponsors=meta_sponsors,
-        existing_meta_map=existing_meta_map,
-        existing_sponsors_map=existing_sponsors_map,
-    )
     tg_added, tg_updated, tg_unchanged = classify_records(
         incoming_rows=telegram_sponsors,
         existing_rows_map=existing_sponsors_map,
@@ -819,14 +580,9 @@ def main() -> int:
     )
 
     website_stats["apify_added"] = web_added
-    website_stats["huginn_added"] = hug_added
-    website_stats["added"] = web_added + hug_added
-    website_stats["updated"] = web_updated + hug_updated
-    website_stats["unchanged"] = web_unchanged + hug_unchanged
-
-    meta_stats["added"] = meta_added
-    meta_stats["updated"] = meta_updated
-    meta_stats["unchanged"] = meta_unchanged
+    website_stats["added"] = web_added
+    website_stats["updated"] = web_updated
+    website_stats["unchanged"] = web_unchanged
 
     telegram_stats["added"] = tg_added
     telegram_stats["updated"] = tg_updated
@@ -841,12 +597,6 @@ def main() -> int:
                 "status": st.get("status", "SUCCESS"),
             }
             for pub, st in website_stats.get("publishers", {}).items()
-        },
-        "meta": {
-            "task_id": meta_stats.get("apify_task_id"),
-            "apify_run_id": meta_stats.get("apify_run_id"),
-            "apify_dataset_id": meta_stats.get("apify_dataset_id"),
-            "status": meta_stats.get("status", "SUCCESS"),
         },
         "telegram": {**telegram_apify_meta, "status": telegram_stats.get("status", "SUCCESS")},
     }
@@ -870,11 +620,8 @@ def main() -> int:
                 bq.merge_records(
                     pipeline_run_id=pipeline_run_id,
                     sponsor_rows=final_sponsors_list,
-                    meta_rows=meta_records,
                     raw_telegram_rows=telegram_raw_rows,
                 )
-                if meta_stats.get("apify_run_id") and meta_stats.get("valid", 0) > 0:
-                    bq.reconcile_meta_lifecycle(latest_apify_run_id=meta_stats["apify_run_id"])
             except Exception as exc:
                 merge_failed_msg = apify._sanitize(str(exc))
                 print(f"BIM_INGESTION_FAILURE: BigQuery MERGE transaction failed: {merge_failed_msg}")
@@ -892,18 +639,12 @@ def main() -> int:
 
     summary_report = format_ingestion_summary_report(
         website_stats=website_stats,
-        meta_stats=meta_stats,
         telegram_stats=telegram_stats,
         merge_status=overall_status,
     )
     print("\n" + summary_report + "\n")
 
     bq_usage = bq.get_bq_usage_stats()
-    if isinstance(huginn_stats, dict):
-        bq_usage["bytes_processed"] = int(bq_usage.get("bytes_processed") or 0) + int(huginn_stats.get("bq_bytes_processed") or 0)
-        bq_usage["bytes_billed"] = int(bq_usage.get("bytes_billed") or 0) + int(huginn_stats.get("bq_bytes_billed") or 0)
-        bq_usage["query_count"] = int(bq_usage.get("query_count") or 0) + int(huginn_stats.get("bq_query_count") or 0)
-
     duration_s = (datetime.now(timezone.utc) - started_at_dt).total_seconds()
     run_telemetry = _build_ingestion_telemetry(
         pipeline_run_id=pipeline_run_id,
@@ -911,12 +652,10 @@ def main() -> int:
         execution_type=execution_type,
         duration_s=duration_s,
         website_stats=website_stats,
-        meta_stats=meta_stats,
         telegram_stats=telegram_stats,
         telegram_apify_meta=telegram_apify_meta,
         existing_sponsors_map=existing_sponsors_map,
         bq_stats=bq_usage,
-        huginn_stats=huginn_stats,
         apify_usage_limits=preflight_info.get("usage_limits") if "preflight_info" in locals() else None,
     )
 
@@ -927,10 +666,7 @@ def main() -> int:
         mode=mode,
         reporting_start_dt=reporting_start_dt,
         reporting_end_dt=reporting_end_dt,
-        meta_start_dt=meta_start_dt,
-        meta_end_dt=meta_end_dt,
         website_stats=website_stats,
-        meta_stats=meta_stats,
         telegram_stats=telegram_stats,
         status=overall_status,
         started_at_iso=started_at_iso,

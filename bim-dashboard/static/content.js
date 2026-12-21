@@ -325,17 +325,10 @@ async function loadContentTable() {
         <td>
           <div class="ce-action-group">
             ${item.content_url && item.content_url !== '#' ? `<a href="${escapeHtml(item.content_url)}" target="_blank" rel="noopener noreferrer" class="link-btn" style="display:inline-flex; align-items:center; gap:4px;">View Article <i data-lucide="external-link" style="width:12px;height:12px;"></i></a>` : '<span style="color:#98A2B3;">N/A</span>'}
-            ${item.record_id ? `<button type="button" class="ce-links-btn" data-record-id="${escapeHtml(item.record_id)}">Links${relBadge}</button>` : ''}
           </div>
         </td>
       `;
       tbody.appendChild(tr);
-    });
-    tbody.querySelectorAll('.ce-links-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const rid = btn.getAttribute('data-record-id');
-        if (rid) openLinkedContentDrawer(rid);
-      });
     });
     if (window.lucide) lucide.createIcons();
 
@@ -372,124 +365,9 @@ async function openLinkedContentDrawer(recordId) {
   }
   drawer.classList.add('open');
   drawer.setAttribute('aria-hidden', 'false');
-  if (titleEl) titleEl.textContent = `Linked Content · ${recordId}`;
-  if (subEl) subEl.textContent = 'Loading linked social posts and article metadata...';
-  bodyEl.innerHTML = '<div style="font-size:13px;color:#667085;">Loading linked social posts and publisher metadata...</div>';
-
-  try {
-    const res = await fetch(`/api/content/${encodeURIComponent(recordId)}/linked-content`, { cache: 'no-store' });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.detail || `Request failed (${res.status})`);
-    }
-    const rec = data.record || {};
-    const posts = Array.isArray(data.linked_posts) ? data.linked_posts : [];
-    const articles = Array.isArray(data.huginn_articles) ? data.huginn_articles : [];
-    const related = Array.isArray(data.related_content) ? data.related_content : [];
-    if (!data.found) {
-      if (titleEl) titleEl.textContent = `Record Not Found · ${recordId}`;
-      if (subEl) subEl.textContent = '0 linked items';
-      bodyEl.innerHTML = '<div class="ce-linked-meta">No record found for this content ID.</div>';
-      return;
-    }
-    const sponsorName = (Array.isArray(rec.sponsors_raw) && rec.sponsors_raw.length)
-      ? rec.sponsors_raw.join(', ')
-      : 'Unspecified Sponsor';
-    if (titleEl) titleEl.textContent = rec.publisher ? `${rec.publisher} · ${sponsorName}` : `Linked Content · ${recordId}`;
-    if (subEl) {
-      const totalLinks = posts.length + related.length;
-      subEl.textContent = `${totalLinks} cross-platform link${totalLinks === 1 ? '' : 's'}${articles.length ? ` · ${articles.length} matched article${articles.length === 1 ? '' : 's'}` : ''}`;
-    }
-
-    const metaHtml = `
-      <div class="ce-linked-meta">
-        <div><strong>Publisher:</strong> ${escapeHtml(rec.publisher || '—')} · <strong>Platform:</strong> ${escapeHtml(rec.platform || 'Website')} · <strong>Format:</strong> ${escapeHtml(rec.format || 'Article')}</div>
-        <div><strong>Title:</strong> ${escapeHtml(rec.title || 'Untitled')}</div>
-        <div><strong>Sponsors:</strong> ${escapeHtml(sponsorName)} · <strong>Published:</strong> ${escapeHtml(rec.published_date || '—')}</div>
-        <div>${rec.content_url ? `<a href="${escapeHtml(rec.content_url)}" target="_blank" rel="noopener noreferrer">Open Article</a>` : 'No article URL'}</div>
-      </div>
-    `;
-
-    let relatedHtml = '';
-    if (related.length) {
-      relatedHtml = `
-        <div style="font-weight:700; font-size:12px; text-transform:uppercase; letter-spacing:0.5px; margin: 16px 0 8px 0; color:#475467; display:flex; align-items:center; gap:6px;">
-          <span>Bidirectional Cross-Platform Links (${related.length})</span>
-        </div>
-      ` + related.map((r) => {
-        const relTypeLabel = r.relationship_type === 'PROMOTED_BY_POST' ? 'Promoted by Post'
-                           : r.relationship_type === 'PROMOTES_ARTICLE' ? 'Promotes Article'
-                           : r.relationship_type === 'SIBLING_POST' ? 'Sibling Campaign Post'
-                           : (r.relationship_type || 'Cross-Platform Link');
-        const pillCls = r.relationship_type === 'PROMOTED_BY_POST' ? 'is-sponsored' : 'is-organic';
-        const platIcon = r.platform === 'Facebook' ? '📘 Facebook'
-                       : r.platform === 'Instagram' ? '📸 Instagram'
-                       : r.platform === 'Telegram' ? '✈️ Telegram'
-                       : '🌐 ' + (r.platform || 'Website');
-        return `
-          <div class="ce-linked-card" style="border-left: 3px solid #FF6600;">
-            <div class="ce-linked-card-top">
-              <span><strong>${platIcon}</strong> · ${escapeHtml(r.publisher || rec.publisher || '')}</span>
-              <span class="ce-linked-pill ${pillCls}">${escapeHtml(relTypeLabel)}</span>
-            </div>
-            <div class="ce-linked-caption">${escapeHtml(r.title || 'Cross-platform campaign item')}</div>
-            <div class="ce-linked-links">
-              ${r.related_url ? `<a href="${escapeHtml(r.related_url)}" target="_blank" rel="noopener noreferrer">Open Target ${escapeHtml(r.platform || 'Content')}</a>` : '<span>URL unavailable</span>'}
-              <span>ID: <code>${escapeHtml(r.related_record_id || '—')}</code></span>
-            </div>
-          </div>
-        `;
-      }).join('');
-    }
-
-    let articlesHtml = '';
-    if (articles.length) {
-      articlesHtml = articles.map((a) => `
-        <div class="ce-linked-card">
-          <div class="ce-linked-card-top">
-            <span><strong>${escapeHtml(a.publisher || rec.publisher || 'Publisher')}</strong> · Website Article${a.published_date ? ` · ${escapeHtml(a.published_date)}` : ''}</span>
-            <span class="ce-linked-pill is-organic">Article</span>
-          </div>
-          <div class="ce-linked-caption">${escapeHtml(a.headline || a.url || 'Matched article')}</div>
-          <div class="ce-linked-links">
-            ${a.url ? `<a href="${escapeHtml(a.url)}" target="_blank" rel="noopener noreferrer">Open Article</a>` : ''}
-          </div>
-        </div>
-      `).join('');
-    }
-
-    let postsHtml = '';
-    if (data.available === false) {
-      postsHtml = `<div class="ce-linked-meta">${escapeHtml(data.error || 'Linked social post data is currently unavailable for this environment.')}</div>`;
-    } else if (!posts.length) {
-      postsHtml = `<div class="ce-linked-meta">${escapeHtml(data.note || 'No direct URL-linked social posts found for this article.')}</div>`;
-    } else {
-      postsHtml = posts.map((p) => {
-        const isSponsored = Boolean(p.is_explicit_sponsored);
-        const pillCls = isSponsored ? 'is-sponsored' : 'is-organic';
-        const sigLabel = p.sponsorship_signal || (isSponsored ? 'Explicit Sponsored Social' : 'Organic / Editorial Social Share');
-        const postHref = p.post_url || '#';
-        const safeCaption = escapeHtml((p.caption_snippet || '').trim() || 'No post caption available.');
-        return `
-          <div class="ce-linked-card">
-            <div class="ce-linked-card-top">
-              <span><strong>${escapeHtml(p.social_platform || 'Social')}</strong> · ${escapeHtml(p.profile || rec.publisher || '')}${p.post_time_sgt ? ` · ${escapeHtml(p.post_time_sgt)}` : ''}</span>
-              <span class="ce-linked-pill ${pillCls}">${escapeHtml(sigLabel)}</span>
-            </div>
-            <div class="ce-linked-caption">${safeCaption}</div>
-            <div class="ce-linked-links">
-              ${postHref !== '#' ? `<a href="${escapeHtml(postHref)}" target="_blank" rel="noopener noreferrer">Open Social Post</a>` : '<span>Post URL unavailable</span>'}
-              <span>Post ID: <code>${escapeHtml(p.post_id || '—')}</code></span>
-            </div>
-          </div>
-        `;
-      }).join('');
-    }
-    bodyEl.innerHTML = metaHtml + relatedHtml + articlesHtml + postsHtml;
-  } catch (err) {
-    if (subEl) subEl.textContent = 'Unable to inspect linked content';
-    bodyEl.innerHTML = `<div class="ce-linked-meta" style="color:#B42318;">${escapeHtml(err.message || 'Failed to load linked content.')}</div>`;
-  }
+  if (titleEl) titleEl.textContent = `Content Details · ${recordId}`;
+  if (subEl) subEl.textContent = 'Cross-platform discovery retired';
+  bodyEl.innerHTML = '<div class="ce-linked-meta">Historical Huginn discovery and cross-platform URL connector have been retired in BIM V3.0.</div>';
 }
 
 document.addEventListener('DOMContentLoaded', () => {

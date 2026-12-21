@@ -173,10 +173,10 @@ def test_volume_drop_zero_source_extraction_date_and_legacy_classifier_anomalies
     assert "Zero-Record Drop" in cats
     assert "Date Parsing" in cats
     assert "Classifier Regression" in cats
-    # AsiaOne pinned first and all 11 sources present
+    # AsiaOne pinned first and all 10 sources present
     assert out["sources"][0]["publisher"] == "AsiaOne"
     assert out["sources"][0]["is_asiaone"] is True
-    assert len(out["sources"]) == 11
+    assert len(out["sources"]) == 10
     # Partial Apify cost honestly labeled when CNA usage_usd is None
     assert out["overview"]["latest_run_cost"]["apify_basis"] == "partial"
     assert out["overview"]["latest_run_cost"]["gemini"]["grounded_prompts_billed"] == 1
@@ -216,7 +216,7 @@ def test_open_pipeline_monitor_routes_navigation_and_secret_safety():
     ):
         api_ok = client.get("/api/monitor/overview")
         assert api_ok.status_code == 200
-        assert len(api_ok.json()["sources"]) == 11
+        assert len(api_ok.json()["sources"]) == 10
         assert "apify_secret_sentinel_value" not in api_ok.text
 
     # 5. Errors on /api/monitor/overview are sanitized (raw exception message not leaked)
@@ -613,7 +613,7 @@ def test_default_weekly_selection_and_distinct_execution_types():
     hug_sources = {}
     for cfg in EXPECTED_SOURCES:
         pub = cfg["publisher"]
-        if pub in ("Meta Ads", "Telegram"):
+        if pub == "Telegram":
             # Simulate old buggy telemetry before fix where NOT_RUN became SUCCEEDED_ZERO with 0s
             hug_sources[pub] = {
                 "publisher": pub,
@@ -696,17 +696,14 @@ def test_default_weekly_selection_and_distinct_execution_types():
     assert ov["overview"]["latest_run_id"] == "run_weekly_prod"
     assert ov["overview"]["latest_huginn_recovery_run"]["pipeline_run_id"] == "huginn-backfill-20261116-163201-f61a82"
 
-    # Weekly run has huginn_discovery stage placed sequentially right after source_scrapers
+    # Weekly run has stages placed sequentially
     w_stages = {s["stage_id"]: s for s in ov["stages"]}
-    assert list(ov["stages"][i]["stage_id"] for i in range(len(ov["stages"])))[:5] == [
+    assert list(ov["stages"][i]["stage_id"] for i in range(len(ov["stages"])))[:4] == [
         "trigger",
         "apify_preflight",
         "source_scrapers",
-        "huginn_discovery",
         "bigquery_ingestion",
     ]
-    assert w_stages["huginn_discovery"]["status"] == "SKIPPED"
-    assert "Pre-Huginn" in w_stages["huginn_discovery"]["summary"]
 
     # Huginn recovery run normalizes all Apify sources to SKIPPED with None counts (not FAIL, not 0)
     hug_view = next(r for r in ov["runs"] if r["pipeline_run_id"] == "huginn-backfill-20261116-163201-f61a82")
@@ -718,7 +715,6 @@ def test_default_weekly_selection_and_distinct_execution_types():
     h_stage_map = {s["stage_id"]: s for s in hug_view["stages"]}
     assert h_stage_map["apify_preflight"]["status"] == "SKIPPED"
     assert h_stage_map["source_scrapers"]["status"] == "SKIPPED"
-    assert h_stage_map["huginn_discovery"]["status"] == "PASS"
     cvm = hug_view["huginn_discovery"]["confirmed_vs_merged"]
     assert cvm["confirmed_sponsored"] == 28
     assert cvm["merged_to_bim"] == 26
@@ -761,8 +757,8 @@ def test_source_status_semantics_and_huginn_degraded_stage():
             custom_sources[pub] = {"publisher": pub, "source_type": "website", "status": "FAILED", "raw_items": None, "eligible_sponsored": None, "error": "timeout"}
         elif pub == "Mothership":
             custom_sources[pub] = {"publisher": pub, "source_type": "website", "status": "NOT_RUN", "raw_items": 0, "eligible_sponsored": 0}
-        elif pub == "Meta Ads":
-            custom_sources[pub] = {"publisher": pub, "source_type": "social_paid", "status": "UNAVAILABLE", "raw_items": 0, "eligible_sponsored": 0}
+        elif pub == "Telegram":
+            custom_sources[pub] = {"publisher": pub, "source_type": "telegram", "status": "UNAVAILABLE", "raw_items": 0, "eligible_sponsored": 0}
         else:
             custom_sources[pub] = {"publisher": pub, "source_type": "website", "status": "SKIPPED", "raw_items": 0, "eligible_sponsored": 0}
 
@@ -778,7 +774,6 @@ def test_source_status_semantics_and_huginn_degraded_stage():
         "telemetry_json": json.dumps({
             "pipeline_run_id": "run_sem_1",
             "sources": custom_sources,
-            "huginn_discovery": {"enabled": True, "status": "DEGRADED", "huginn_rows_scanned": 120, "confirmed_sponsored": 0, "error": "URL connector timeout"},
         }),
     }]
     ov = compute_monitor_overview_from_data(raw_runs=raw, live_stats={"pending_review_count": 5, "total_retained_records": 986, "dictionary_count": 1783}, now_utc=now_utc)
@@ -787,134 +782,20 @@ def test_source_status_semantics_and_huginn_degraded_stage():
     assert src_map["8days"]["status"] == "SUCCEEDED_ZERO" and src_map["8days"]["eligible_sponsored"] == 0
     assert src_map["CNA"]["status"] == "FAILED" and src_map["CNA"]["eligible_sponsored"] is None
     assert src_map["Mothership"]["status"] == "NOT_RUN" and src_map["Mothership"]["raw_items"] is None
-    assert src_map["Meta Ads"]["status"] == "UNAVAILABLE" and src_map["Meta Ads"]["eligible_sponsored"] is None
+    assert src_map["Telegram"]["status"] == "UNAVAILABLE" and src_map["Telegram"]["eligible_sponsored"] is None
     assert src_map["The Straits Times"]["status"] == "SKIPPED" and src_map["The Straits Times"]["raw_items"] is None
 
     stage_map = {s["stage_id"]: s for s in ov["stages"]}
-    assert stage_map["huginn_discovery"]["status"] == "WARN"
-    assert any(iss["stage_id"] == "huginn_discovery" for iss in ov["issues"])
+    assert stage_map["source_scrapers"]["status"] in ("FAIL", "WARN")
 
 
 def test_linked_content_endpoints_and_monitor_html_contract():
     client = TestClient(dash_app.app)
-
-    fake_list = {
-        "available": True,
-        "total": 2,
-        "page": 1,
-        "limit": 6,
-        "total_pages": 1,
-        "items": [
-            {
-                "record_id": "web_sp_1",
-                "publisher": "The Straits Times",
-                "title": "Partner Spotlight Article",
-                "content_url": "https://www.straitstimes.com/example-sponsored",
-                "published_date": "2026-10-12",
-                "origin": "Apify",
-                "sponsors_raw": ["Brand A"],
-                "is_huginn_recovery": False,
-                "linked_post_count": 2,
-                "sponsored_post_count": 1,
-                "organic_post_count": 1,
-                "linked_posts": [
-                    {
-                        "post_id": "p1",
-                        "social_platform": "Facebook",
-                        "profile": "straitstimes",
-                        "post_url": "https://www.facebook.com/p1",
-                        "post_time_sgt": "2026-10-12 10:00 SGT",
-                        "caption_snippet": "[Sponsored] Presented by Brand A https://www.straitstimes.com/example-sponsored",
-                        "is_explicit_sponsored": True,
-                        "sponsorship_signal": "Explicit Sponsored Social",
-                        "link_basis": "Canonical URL Match",
-                    },
-                    {
-                        "post_id": "p2",
-                        "social_platform": "Instagram",
-                        "profile": "straitstimes",
-                        "post_url": "https://www.instagram.com/p/p2",
-                        "post_time_sgt": "2026-10-12 12:00 SGT",
-                        "caption_snippet": "Read more in bio",
-                        "is_explicit_sponsored": False,
-                        "sponsorship_signal": "Organic / Editorial Social Share",
-                        "link_basis": "Canonical URL Match",
-                    },
-                ],
-            },
-            {
-                "record_id": "web_hug_2",
-                "publisher": "AsiaOne",
-                "title": "Editorial Post Share",
-                "content_url": "https://www.asiaone.com/example-2",
-                "published_date": "2026-09-01",
-                "origin": "Huginn Recovery",
-                "sponsors_raw": ["Brand B"],
-                "is_huginn_recovery": True,
-                "linked_post_count": 1,
-                "sponsored_post_count": 0,
-                "organic_post_count": 1,
-                "linked_posts": [
-                    {
-                        "post_id": "p3",
-                        "social_platform": "Facebook",
-                        "profile": "asiaone",
-                        "post_url": "https://www.facebook.com/p3",
-                        "post_time_sgt": "2026-09-01 09:00 SGT",
-                        "caption_snippet": "Check out this story",
-                        "is_explicit_sponsored": False,
-                        "sponsorship_signal": "Organic / Editorial Social Share",
-                        "link_basis": "Canonical URL Match",
-                    }
-                ],
-            },
-        ],
-    }
-
-    fake_record_links = {
-        "available": True,
-        "found": True,
-        "record": fake_list["items"][0],
-        "huginn_articles": [{"article_id": "a1", "publisher": "The Straits Times", "url": "https://www.straitstimes.com/example-sponsored", "headline": "Partner Spotlight Article", "pipeline_source": "mastertable_articles", "published_date": "2026-10-12"}],
-        "linked_posts": fake_list["items"][0]["linked_posts"],
-    }
-
-    with patch.object(dash_app.bq_service, "get_linked_content_list", return_value=fake_list), patch.object(
-        dash_app.bq_service, "get_record_linked_content", return_value=fake_record_links
-    ):
-        r1 = client.get("/api/monitor/linked-content?page=1&limit=6&signal=all&origin=all")
-        assert r1.status_code == 200
-        assert "no-store" in r1.headers.get("cache-control", "")
-        d1 = r1.json()
-        assert d1["available"] is True
-        assert d1["total"] == 2
-        assert len(d1["items"]) == 2
-
-        r2 = client.get("/api/content/web_sp_1/linked-content")
-        assert r2.status_code == 200
-        d2 = r2.json()
-        assert d2["found"] is True
-        assert len(d2["linked_posts"]) == 2
-        assert d2["linked_posts"][0]["is_explicit_sponsored"] is True
-        assert d2["linked_posts"][1]["is_explicit_sponsored"] is False
-
-    with patch.object(
-        dash_app.bq_service,
-        "get_record_linked_content",
-        return_value={"available": True, "found": False, "record": None, "huginn_articles": [], "linked_posts": []},
-    ):
-        r_missing = client.get("/api/content/does_not_exist/linked-content")
-        assert r_missing.status_code == 200
-        assert r_missing.json()["found"] is False
-
-    with patch.object(
-        dash_app.bq_service,
-        "get_record_linked_content",
-        return_value={"available": False, "found": True, "record": {"record_id": "x"}, "huginn_articles": [], "linked_posts": []},
-    ):
-        r_unavail = client.get("/api/content/x/linked-content")
-        assert r_unavail.status_code == 200
-        assert r_unavail.json()["available"] is False
+    # The retired Huginn / linked-content endpoints return 404
+    r1 = client.get("/api/monitor/linked-content")
+    assert r1.status_code == 404
+    r2 = client.get("/api/content/web_sp_1/linked-content")
+    assert r2.status_code == 404
 
     # Sidebar & Content Explorer HTML/JS attribution & simplification contracts
     pm_html = client.get("/pipeline-monitor").text
@@ -924,17 +805,11 @@ def test_linked_content_endpoints_and_monitor_html_contract():
     assert "GCP Invoice Total" not in pm_html
 
     ce_html = client.get("/content").text
-    assert 'id="ce-linked-drawer"' in ce_html
     assert "Huginn URL Connector" not in ce_html
 
     ce_js = client.get("/static/content.js").text
     for forbidden in ("Huginn URL Connector", "Huginn Recovery", "Huginn Article", "Open Huginn URL"):
         assert forbidden not in ce_js
-
-    pm_js = client.get("/static/pipeline_monitor.js").text
-    assert 'selectedNode.kind === "stage" && selectedNode.id === "huginn_discovery"' in pm_js
-    assert "Huginn was not enabled for this collection." in pm_js
-    assert "Huginn Input" not in pm_js
 
 
 def test_bq_cost_consolidation_avoids_huginn_double_count():
@@ -1039,7 +914,6 @@ def test_huginn_classifier_attribution_dropdown_and_healthy_review_backlog():
     assert ov_hug["classifier"]["available"] is True
     assert ov_hug["classifier"]["source_run_id"] == "clf_35b2d9f82dc2"
     hug_stages = {s["stage_id"]: s for s in ov_hug["stages"]}
-    assert hug_stages["huginn_discovery"]["summary"] == "26 recovered"
     assert hug_stages["classifier"]["status"] == "PASS"
     assert hug_stages["classifier"]["summary"] == "26 processed"
     assert hug_stages["review_routing"]["status"] == "PASS"

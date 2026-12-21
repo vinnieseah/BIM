@@ -400,60 +400,13 @@ _PUB_HINT_DOMAINS = (
 )
 
 
-def _extract_huginn_social_url_hints(
-    client: bigquery.Client,
-    project: str,
-    bq_stats: dict[str, int] | None = None,
-) -> dict[str, list[str]]:
-    """Read-only lookup from `huginn_social_monitoring.mastertable_posts` for explicit social sponsor cues."""
-    sql = f"""
-    SELECT caption, media_urls
-    FROM `{project}.huginn_social_monitoring.mastertable_posts`
-    WHERE COALESCE(SAFE_CAST(post_time AS TIMESTAMP), SAFE_CAST(discovered_at AS TIMESTAMP)) >= {RETENTION_CUTOFF_UTC_SQL}
-      AND REGEXP_CONTAINS(LOWER(COALESCE(caption, '')), r'(brought to you|in partnership with|in collaboration with|sponsored by|presented by|paid partnership)')
-      AND (REGEXP_CONTAINS(COALESCE(media_urls, ''), r'https?://') OR REGEXP_CONTAINS(COALESCE(caption, ''), r'https?://'))
-    """
-    try:
-        df_posts = _query_to_df(client, sql, bq_stats=bq_stats)
-    except Exception as exc:
-        logger.debug("Skipping optional Huginn social URL hints query: %s", exc)
-        return {}
-
-    social_hints: dict[str, list[str]] = {}
-    for _, row in df_posts.iterrows():
-        cap = str(row.get("caption") or "")
-        med = str(row.get("media_urls") or "")
-        m = _SOCIAL_HINT_DISCLOSURE_RE.search(cap)
-        if not m:
-            continue
-        raw_sp = re.split(r"\.\s+(?:Read|Find|Learn|Click|More|Watch|See)\b|[!?]", m.group(1).strip(), maxsplit=1)[0]
-        if "(" in raw_sp and ")" not in raw_sp:
-            raw_sp = raw_sp.split("(", 1)[0].strip()
-        raw_sp = raw_sp.lstrip("@").strip(" \t\r\n.,;:!?'\"()[]")
-        if len(raw_sp) < 2 or len(raw_sp) > 90:
-            continue
-        for u in re.findall(r"https?://[^\s,\)\]>\"'\\]+", f"{med} {cap}"):
-            c_url = canonicalize_url(u)
-            if not c_url:
-                continue
-            host = (c_url.split("/")[2] if len(c_url.split("/")) > 2 else "").lower()
-            if host.startswith(("static.", "img.", "cdn.")):
-                continue
-            if any(host == d or host.endswith("." + d) for d in _PUB_HINT_DOMAINS):
-                social_hints.setdefault(c_url, [])
-                if raw_sp.lower() not in {x.lower() for x in social_hints[c_url]}:
-                    social_hints[c_url].append(raw_sp)
-                break
-    return social_hints
-
-
 def fetch_url_sponsor_hints(
     client: bigquery.Client,
     project: str,
     dataset: str,
     bq_stats: dict[str, int] | None = None,
 ) -> dict[str, list[str]]:
-    """Build canonical article URL -> verified/raw sponsor map from BIM articles and Huginn social links."""
+    """Build canonical article URL -> verified/raw sponsor map from BIM articles."""
     sql = f"""
     SELECT
       s.content_url,
@@ -484,10 +437,6 @@ def fetch_url_sponsor_hints(
     except Exception as exc:
         logger.warning("Skipping canonical URL sponsor hints query: %s", exc)
 
-    # Merge read-only Huginn social-to-article disclosure hints for entries absent from BIM sponsors
-    for c_url, sp_list in _extract_huginn_social_url_hints(client, project, bq_stats=bq_stats).items():
-        if c_url not in hints and sp_list:
-            hints[c_url] = sp_list
     return hints
 
 

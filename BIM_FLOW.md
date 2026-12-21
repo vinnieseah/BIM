@@ -1,4 +1,4 @@
-# BIM (Branded Intelligence Monitor) — System Architecture & Operational Flow (V2.5)
+# BIM (Branded Intelligence Monitor) — System Architecture & Operational Flow (V3.0 Baseline)
 
 ## 1. System Overview & Production Baseline
 
@@ -22,26 +22,18 @@ Cloud Scheduler (Monday 00:00 SGT)
         │  Assigns WORKFLOW_EXECUTION_ID & EXECUTION_TYPE ("scheduled")
         ▼
       Step 1: Cloud Run Job bim-weekly-ingestion
-        ├─ Apify Preflight Check (/v2/users/me + 11 task checks, 0 paid runs)
+        ├─ Apify Preflight Check (/v2/users/me + 10 task checks, 0 paid runs)
         │    └─ Auth failure (401/403) aborts immediately with audit row (FAILED)
-        ├─ Parallel Collection across 11 Sources (previous Mon 00:00 SGT -> Mon 00:00 SGT):
+        ├─ Parallel Collection across 10 Canonical Sources (previous Mon 00:00 SGT -> Mon 00:00 SGT):
         │    • 9 Websites: AsiaOne, The Straits Times, CNA, Mothership,
         │      The Business Times, MustShareNews, Vulcan Post, RICE Media, 8days
-        │    • Meta Ads Library (rolling refresh window since Jul 2026)
         │    • Telegram Sponsored Channels
-        ├─ Stage 4 — Supplementary Huginn Discovery & URL Connector (huginn_discovery.py):
-        │    • Executes automatically ONLY on scheduled Monday weekly runs (never auto-runs on manual
-        │      backfills, classifier-only runs, preflight, dry-run, verification, or remediation)
-        │    • Scoped strictly to the SGT weekly collection window (`lookback_days = 0`) against
-        │      `huginn_social_monitoring.mastertable_articles` (joined with `articles_table`) and
-        │      `huginn_social_monitoring.mastertable_posts` URL connector
-        │    • Tier 1 explicit disclosure + Tier 2 live HTML verify + bounded Tier 3 Gemini verify
-        │    • Respects `deleted_records` and stores clean commercial publisher/platform/format
-        │      metadata without exposing internal Huginn provenance outside Pipeline Monitor
         ├─ Data Quality & Retention Gate (2026-onward SGT publication cutoff)
-        ├─ Stage 5 — Atomic BigQuery MERGE -> branded_content.sponsors, branded_content.meta
+        ├─ Atomic BigQuery MERGE -> branded_content.sponsors
+        │    • Enforces unified schema with V3.0 social extensions (nullable native post identities,
+        │      sponsorship evidence, disclosure type, campaign_id, package_id)
         ├─ Writes branded_content.ingestion_runs audit row + telemetry_json
-        │    (sources + ingestion + huginn_discovery + BigQuery bytes)
+        │    (sources + ingestion + BigQuery bytes)
         └─ Status check in Workflow:
              • FAILED / PARTIAL_FAILURE with crash -> aborts before classifier (code 500)
              • PARTIAL_FAILURE (some sources ok) -> runs classifier on collected data, then fails Workflow loudly
@@ -54,7 +46,7 @@ Cloud Scheduler (Monday 00:00 SGT)
         │    • Tier 1/2: Safe Exact & Contextual Disambiguation
         │    • Tier 3: Corporate/Country Stripped Match
         │    • Tier 4: Guarded RapidFuzz
-        │    • Tier 5: Missing Sponsor Recovery (Gemini 2.5 Flash)
+        │    • Tier 5: Canonical URL / Domain Extraction & Missing Sponsor Recovery (Gemini 2.5 Flash)
         │    • Tier 6: Grounded Gemini Dictionary / New Entity Research (Google Search Grounding)
         │    • Tier 7: Unresolved Fallback -> Human Review
         ├─ Atomic transactional update -> branded_content.industry_output
@@ -62,7 +54,12 @@ Cloud Scheduler (Monday 00:00 SGT)
         └─ Idempotently attaches telemetry_json.classifier onto branded_content.ingestion_runs
         ▼
       Step 3: Live Serving Layer (bim-dashboard)
-        ├─ Dashboard (/) & Content Explorer (/content): live BigQuery views
+        ├─ Dashboard (/) & Content Explorer (/content): live BigQuery view (v_dashboard_content)
+        │    • Multi-sponsor partition fix: io_deduped partitions by record_id and resolved_sponsor_id
+        │    • Package counting fix: COUNT(DISTINCT NULLIF(TRIM(package_id), '')) with nullable package_id
+        │    • Platform classification: 'Website', 'Telegram', 'Facebook', 'Instagram', 'TikTok'
+        │    • Format classification: 'Article', 'Post', 'Video', 'Image', 'Carousel'
+        │    • Historical Meta Ads excluded from live view (archived in branded_content.meta_ads_archive)
         ├─ Human Review Workspace (/review): confirm, edit, add/merge sponsors, No Sponsor, Event flag (Yes/No)
         └─ Pipeline Monitor (/pipeline-monitor): read-only pipeline health, source metrics, and cost telemetry
 ```
@@ -72,24 +69,41 @@ Cloud Scheduler (Monday 00:00 SGT)
 ## 3. Data Retention & Human Review Guarantees
 
 - **2026-Onward Retention Cutoff:** Only records published at or after `2026-01-01 00:00:00 SGT` (`TIMESTAMP('2025-12-31 16:00:00+00')`) are retained and classified.
-- **No Unnecessary Duplication:** Retired legacy `bim-serving-sync`, redundant local caches, and obsolete V2.1/V2.0 classifier agents are completely removed. `bim-dashboard` reads directly from authoritative BigQuery tables/views (`v_dashboard_content`, `sponsors`, `industry_output`, `dictionary`, `dashboard_review`).
+- **Authoritative Core Data Model:** Consists of 3 core tables plus audit/archive tables:
+  - `branded_content.sponsors`: Canonical scraped content records with V3.0 social extensions.
+  - `branded_content.industry_output`: Classifier & human-reviewed resolutions.
+  - `branded_content.dictionary`: Authoritative sponsor master dictionary.
+  - `branded_content.dashboard_review`: Operational human review queue.
+  - `branded_content.deleted_records`: Tombstone table for human deletions.
+  - `branded_content.meta_ads_archive`: Historical archive for retired Meta Ads records.
+- **Historical Data Preservation:** Historical Meta Ads data is archived; verified website and Telegram records, sponsor identities, industry classifications, human review corrections, and deletion records are strictly preserved.
+- **No Unnecessary Duplication:** Retired legacy sync scripts, Huginn discovery integrations, and obsolete classifier agents are completely removed. `bim-dashboard` reads directly from authoritative BigQuery views and tables.
 - **Human Review Durability:** Records reviewed and completed (`human_review_status != 'Pending'`) are protected from accidental overwrite during routine weekly re-runs.
 
 ---
 
 ## 4. Pipeline Monitor & Operational Telemetry
 
-- **Access Model:** Read-only `/pipeline-monitor` and `/api/monitor/overview` operate under the same standard BIM dashboard access model as `/` and `/review`, with permanent top navigation (`Dashboard | Review | Pipeline Monitor`).
+- **Access Model:** Read-only `/pipeline-monitor` and `/api/monitor/overview` operate under the standard BIM dashboard access model, with permanent top navigation (`Dashboard | Review | Pipeline Monitor`).
+- **4-Stage Simplified Ingestion Pipeline:**
+  1. `trigger`: Workflow orchestration init
+  2. `apify_preflight`: Apify credential and task availability check
+  3. `source_scrapers`: Parallel execution across 10 canonical sources (9 websites + Telegram)
+  4. `bigquery_ingestion`: Normalization and atomic BigQuery MERGE
 - **Safety Guarantees:** Read-only operational endpoints enforce `Cache-Control: no-store, no-cache`, sanitize error responses, and never expose API keys, service credentials, Secret Manager payloads, or sensitive runtime configuration.
 - **Operational & Cost Intelligence:**
-  - **Apify Cost:** Actual `usageTotalUsd` reported per actor run (`Actual`, `Partial`, or `Unavailable` if older than Apify run retention — never fabricated).
-  - **Vertex AI & Grounding:** Estimated from logged input, output, thinking, and cached tokens (`gemini-2.5-flash`) plus Search Grounding billed prompts (`$35 / 1,000` prompts above the shared `1,500/day` project free pool).
-  - **BigQuery Scans (Consolidated Pipeline + Huginn):** BigQuery scan estimates derive from job `total_bytes_billed` (`$6.25/TiB` before monthly 1 TiB free tier), consolidating Huginn read-only queries into Pipeline BigQuery spend without double-counting; GCP billing assumptions live cleanly in Pipeline Monitor's expandable disclosure.
-  - **UI & Typography Consistency:** All 4 routes (`/`, `/review`, `/content`, `/pipeline-monitor`) standardize on the Inter typography scale, consistent Lucide stroke widths (`2px`), compact asymmetric desktop Cross-market heatmaps (`~62% / ~38%`), and a valid `/favicon.ico` route.
+  - **Apify Cost:** Actual `usageTotalUsd` reported per actor run (`Actual`, `Partial`, or `Unavailable` if older than Apify run retention).
+  - **Vertex AI & Grounding:** Estimated from logged input, output, thinking, and cached tokens (`gemini-2.5-flash`) plus Search Grounding billed prompts (`$35 / 1,000` prompts above shared free pool).
+  - **BigQuery Scans:** Derived from job `total_bytes_billed` (`$6.25/TiB` before monthly 1 TiB free tier).
+  - **UI & Typography Consistency:** Standardized on Inter typography scale, consistent Lucide stroke widths (`2px`), and compact layout.
 
 ---
 
-## 5. Operational Recovery & Apify Token Configuration
+## 5. Operational Recovery & Deployment
 
-- **Manual Backfills & Scoped Remediation:** Off-schedule recovery runs (such as `run_20261116_032125_96888c16` for Nov 9–15, 2026) are labeled `execution_type = 'manual_backfill'` and distinguished cleanly in the Pipeline Monitor from scheduled Monday `00:00 SGT` runs. On Nov 16, 2026, a scoped remediation refreshed all 105 pending review rows (101 records) plus 2 Home Team Festival records across `industry_output` and `dashboard_review` without altering completed human reviews or inserting unapproved dictionary entries, reducing pending review rows from 105 to 81.
-- **Apify Runtime Credential Policy:** `bim-weekly-ingestion` retains its direct `APIFY_API_TOKEN` Cloud Run Job environment-variable configuration intentionally (`deploy/deploy.sh`). Secret Manager migration warnings have been retired.
+- **Execution Types:** Scheduled Monday `00:00 SGT` runs are labeled `execution_type = 'scheduled'`. Off-schedule recovery runs are labeled `execution_type = 'manual_backfill'`.
+- **Standardized Deployment:** Deployment scripts are consolidated into standard `deploy/deploy.sh` across all modules:
+  - `bim-weekly-ingestion/deploy/deploy.sh`
+  - `bim-industry-classifier/deploy/deploy.sh`
+  - `bim-dashboard/deploy/deploy.sh`
+  (obsolete root scripts `deploy_v2_2.sh` and `deploy_classifier.bat` have been removed).

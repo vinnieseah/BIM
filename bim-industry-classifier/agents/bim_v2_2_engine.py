@@ -1113,7 +1113,7 @@ class BIMV22Matcher:
                 content_url=content_url,
                 page_name=page_name,
                 reasoning=f"Inherited explicit sponsor(s) from linked social/canonical URL {self_canon}",
-                tier_prefix="Tier 5: Huginn URL Relationship",
+                tier_prefix="Tier 5: Canonical URL Relationship",
                 publisher=publisher,
             )
             if resolved_self:

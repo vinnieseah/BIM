@@ -66,7 +66,7 @@ REVIEW_REASON_LABELS: dict[str, str] = {
     "gemini_or_grounding_failure": "Gemini / Grounding Failure",
 }
 
-# Canonical 11 BIM Ingestion Sources (AsiaOne pinned first)
+# Canonical 10 BIM Ingestion Sources (AsiaOne pinned first)
 EXPECTED_SOURCES: list[dict[str, str]] = [
     {"publisher": "AsiaOne", "source_type": "website", "task_ref": "asiaone-branded-content-scraper"},
     {"publisher": "The Straits Times", "source_type": "website", "task_ref": "straitstimes-branded-content-scraper"},
@@ -77,7 +77,6 @@ EXPECTED_SOURCES: list[dict[str, str]] = [
     {"publisher": "Vulcan Post", "source_type": "website", "task_ref": "vulcanpost-branded-content-scraper"},
     {"publisher": "RICE Media", "source_type": "website", "task_ref": "ricemedia-branded-content-scraper"},
     {"publisher": "8days", "source_type": "website", "task_ref": "8days-branded-content-scraper"},
-    {"publisher": "Meta Ads", "source_type": "meta", "task_ref": "meta-ad-library-task"},
     {"publisher": "Telegram", "source_type": "telegram", "task_ref": "telegram-channel-scraper"},
 ]
 
@@ -111,18 +110,8 @@ MONITOR_STAGE_DEFS: tuple[dict[str, Any], ...] = (
         "name": "Source Scrapers",
         "short_label": "Scrapers",
         "icon": "globe",
-        "description": "Collects branded content across 9 publisher websites plus Meta Ads and Telegram channels.",
+        "description": "Collects branded content across 9 publisher websites and Telegram channels.",
         "depends_on": ["apify_preflight"],
-        "log_resource": "cloud_run_job",
-        "log_job_name": "bim-weekly-ingestion",
-    },
-    {
-        "id": "huginn_discovery",
-        "name": "Huginn Discovery & URL Connector",
-        "short_label": "Huginn Discovery",
-        "icon": "git-branch",
-        "description": "Read-only supplementary article discovery and post-to-article URL connector against Huginn BigQuery.",
-        "depends_on": ["source_scrapers"],
         "log_resource": "cloud_run_job",
         "log_job_name": "bim-weekly-ingestion",
     },
@@ -132,7 +121,7 @@ MONITOR_STAGE_DEFS: tuple[dict[str, Any], ...] = (
         "short_label": "BQ Merge",
         "icon": "database",
         "description": "Filters, deduplicates, normalizes, and merges eligible records into branded_content.sponsors.",
-        "depends_on": ["source_scrapers", "huginn_discovery"],
+        "depends_on": ["source_scrapers"],
         "log_resource": "cloud_run_job",
         "log_job_name": "bim-weekly-ingestion",
     },

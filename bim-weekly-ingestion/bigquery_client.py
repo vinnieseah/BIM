@@ -16,13 +16,10 @@ from config import (
     AUDIT_LOG_SCHEMA_SPEC,
     DEFAULT_AUDIT_LOG_TABLE,
     DEFAULT_DATASET_ID,
-    DEFAULT_META_TABLE,
     DEFAULT_PROJECT_ID,
     DEFAULT_RAW_DATASET_ID,
     DEFAULT_RAW_TELEGRAM_TABLE,
     DEFAULT_SPONSORS_TABLE,
-    META_COLUMNS,
-    META_SCHEMA_SPEC,
     RAW_TELEGRAM_SCHEMA_SPEC,
     SPONSORS_COLUMNS,
     SPONSORS_SCHEMA_SPEC,
@@ -110,13 +107,7 @@ class BQClient:
 
     def fetch_existing_records_map(self, table_name: str) -> Dict[str, Dict[str, Any]]:
         """Fetch existing records keyed by record_id for statistics comparison."""
-        if table_name in (DEFAULT_META_TABLE, "meta"):
-            query = f"""
-                SELECT record_id, meta_details.*
-                FROM `{self.project_id}.{self.dataset_id}.{DEFAULT_SPONSORS_TABLE}`
-                WHERE meta_details IS NOT NULL AND deleted_at IS NULL
-            """
-        elif table_name in (DEFAULT_SPONSORS_TABLE, "sponsors"):
+        if table_name in (DEFAULT_SPONSORS_TABLE, "sponsors"):
             query = f"""
                 SELECT *
                 FROM `{self.project_id}.{self.dataset_id}.{DEFAULT_SPONSORS_TABLE}`
@@ -146,32 +137,6 @@ class BQClient:
         except Exception as exc:
             print(f"Notice: Could not fetch existing raw Telegram IDs from {table_ref}: {exc}")
             return set()
-
-    def fetch_longest_active_meta_start(self, min_date: date | None = None) -> date | None:
-        """Fetch earliest published_at date among currently active Meta ads in BigQuery."""
-        ref_date = min_date.isoformat() if min_date else "2026-07-27"
-        query = f"""
-            SELECT MIN(s.published_at) AS longest_active_start
-            FROM `{self.project_id}.{self.dataset_id}.{DEFAULT_SPONSORS_TABLE}` s
-            WHERE s.meta_details.is_active = TRUE
-              AND s.published_at IS NOT NULL
-              AND (s.published_end IS NULL OR DATE(s.published_end) >= '{ref_date}')
-              AND s.deleted_at IS NULL
-        """
-        try:
-            _, rows_iter = self._run_tracked_query(query)
-            results = list(rows_iter)
-            if results and results[0]["longest_active_start"] is not None:
-                val = results[0]["longest_active_start"]
-                if isinstance(val, datetime):
-                    return val.date()
-                if isinstance(val, date):
-                    return val
-                return date.fromisoformat(str(val)[:10])
-        except Exception as exc:
-            print(f"Warning: Could not query longest active Meta ad start date: {exc}")
-
-        return None
 
     def verify_table_schema(
         self,
@@ -207,24 +172,6 @@ class BQClient:
             )
 
     def _make_schema(self, spec: Dict[str, tuple[str, str]]) -> list[Any]:
-        meta_subfields = [
-            bigquery.SchemaField("meta_ad_id", "STRING", mode="NULLABLE"),
-            bigquery.SchemaField("page_name", "STRING", mode="NULLABLE"),
-            bigquery.SchemaField("page_about", "STRING", mode="NULLABLE"),
-            bigquery.SchemaField("display_format", "STRING", mode="NULLABLE"),
-            bigquery.SchemaField("is_active", "BOOLEAN", mode="NULLABLE"),
-            bigquery.SchemaField("publisher_platform", "STRING", mode="REPEATED"),
-            bigquery.SchemaField("spend_json", "STRING", mode="NULLABLE"),
-            bigquery.SchemaField("reach_estimate_json", "STRING", mode="NULLABLE"),
-            bigquery.SchemaField("apify_dataset_id", "STRING", mode="NULLABLE"),
-            bigquery.SchemaField("apify_run_id", "STRING", mode="NULLABLE"),
-            bigquery.SchemaField("apify_task_id", "STRING", mode="NULLABLE"),
-            bigquery.SchemaField("apify_actor_id", "STRING", mode="NULLABLE"),
-            bigquery.SchemaField("loaded_at", "TIMESTAMP", mode="NULLABLE"),
-            bigquery.SchemaField("source_raw_json", "STRING", mode="NULLABLE"),
-            bigquery.SchemaField("last_seen_active_at", "TIMESTAMP", mode="NULLABLE"),
-            bigquery.SchemaField("inactive_detected_at", "TIMESTAMP", mode="NULLABLE"),
-        ]
         related_content_subfields = [
             bigquery.SchemaField("related_record_id", "STRING", mode="NULLABLE"),
             bigquery.SchemaField("related_url", "STRING", mode="NULLABLE"),
@@ -237,9 +184,7 @@ class BQClient:
         ]
         fields = []
         for name, (field_type, mode) in spec.items():
-            if name == "meta_details":
-                fields.append(bigquery.SchemaField(name, field_type, mode=mode, fields=meta_subfields))
-            elif name == "related_content":
+            if name == "related_content":
                 fields.append(bigquery.SchemaField(name, field_type, mode=mode, fields=related_content_subfields))
             else:
                 fields.append(bigquery.SchemaField(name, field_type, mode=mode))
@@ -278,12 +223,11 @@ class BQClient:
         self,
         pipeline_run_id: str,
         sponsor_rows: List[Dict[str, Any]],
-        meta_rows: List[Dict[str, Any]],
         raw_telegram_rows: List[Dict[str, Any]] | None = None,
+        meta_rows: List[Dict[str, Any]] | None = None,
     ) -> Dict[str, int]:
         """Load staging tables and execute BigQuery MERGE inside a single multi-statement transaction."""
         sponsors_target = f"{self.project_id}.{self.dataset_id}.{DEFAULT_SPONSORS_TABLE}"
-        meta_target = f"{self.project_id}.{self.dataset_id}.{DEFAULT_META_TABLE}"
         telegram_raw_target = f"{self.project_id}.{self.raw_dataset_id}.{DEFAULT_RAW_TELEGRAM_TABLE}"
 
         self.verify_table_schema(DEFAULT_SPONSORS_TABLE, SPONSORS_SCHEMA_SPEC)
@@ -291,24 +235,15 @@ class BQClient:
             self.verify_table_schema(DEFAULT_RAW_TELEGRAM_TABLE, RAW_TELEGRAM_SCHEMA_SPEC, target_dataset_id=self.raw_dataset_id)
 
         # Enforce strict pre-2026 ingestion guard across all channels (2026-01-01 00:00:00 SGT / 2025-12-31 16:00:00 UTC)
-        rejected_sp_ids: Set[str] = set()
         kept_sponsors: List[Dict[str, Any]] = []
         for r in sponsor_rows:
             pub_dt = parse_timestamp(r.get("published_at"))
             if pub_dt is None or pub_dt < INGESTION_CUTOFF_UTC:
-                if r.get("record_id"):
-                    rejected_sp_ids.add(str(r.get("record_id")))
                 continue
             kept_sponsors.append(r)
         if len(kept_sponsors) < len(sponsor_rows):
             print(f"[PRE-2026 GUARD] Rejected {len(sponsor_rows) - len(kept_sponsors)} sponsor rows before 2026-01-01 SGT")
         sponsor_rows = kept_sponsors
-
-        if rejected_sp_ids:
-            kept_meta = [r for r in meta_rows if str(r.get("record_id") or "") not in rejected_sp_ids]
-            if len(kept_meta) < len(meta_rows):
-                print(f"[PRE-2026 GUARD] Rejected {len(meta_rows) - len(kept_meta)} meta rows linked to pre-2026 records")
-            meta_rows = kept_meta
 
         if raw_telegram_rows:
             kept_tg = []
@@ -333,32 +268,6 @@ class BQClient:
             if suppressed_sp > 0:
                 print(f"Suppressed {suppressed_sp} soft-deleted records from entering {DEFAULT_SPONSORS_TABLE}")
 
-            initial_meta_count = len(meta_rows)
-            meta_rows = [
-                r for r in meta_rows
-                if r.get("record_id") not in deleted_ids
-            ]
-            suppressed_meta = initial_meta_count - len(meta_rows)
-            if suppressed_meta > 0:
-                print(f"Suppressed {suppressed_meta} soft-deleted records from entering {DEFAULT_META_TABLE}")
-
-        # Embed meta_details directly into sponsor rows for consolidated sponsors table
-        if meta_rows:
-            meta_by_id = {
-                m["record_id"]: {k: v for k, v in m.items() if k != "record_id"}
-                for m in meta_rows
-            }
-            for sp in sponsor_rows:
-                rec_id = sp.get("record_id")
-                if rec_id in meta_by_id:
-                    sp["meta_details"] = meta_by_id[rec_id]
-                elif "meta_details" not in sp:
-                    sp["meta_details"] = None
-        else:
-            for sp in sponsor_rows:
-                if "meta_details" not in sp:
-                    sp["meta_details"] = None
-
         for sp in sponsor_rows:
             if "related_content" not in sp or sp["related_content"] is None:
                 sp["related_content"] = []
@@ -367,7 +276,7 @@ class BQClient:
         telegram_raw_stage = f"{self.project_id}.{self.raw_dataset_id}._stage_telegram_raw_{pipeline_run_id}"
 
         created_stages = []
-        results = {"sponsors_merged": 0, "meta_merged": 0, "raw_telegram_merged": 0}
+        results = {"sponsors_merged": 0, "raw_telegram_merged": 0}
 
         try:
             # 1. Execute raw_ingestion.telegram_posts MERGE (location: US)
@@ -409,7 +318,6 @@ class BQClient:
                 sp_job.result()
                 created_stages.append(sponsors_stage)
                 results["sponsors_merged"] = len(sponsor_rows)
-                results["meta_merged"] = len(meta_rows) if meta_rows else 0
 
                 base_dir = Path(__file__).parent
                 sponsors_sql_template = (base_dir / "sql" / "merge_sponsors.sql").read_text(encoding="utf-8")
@@ -421,8 +329,6 @@ class BQClient:
                 print("Executing BigQuery MERGE for consolidated sponsors table...")
                 self._run_tracked_query(sponsors_sql)
                 print("BigQuery MERGE for consolidated sponsors table completed successfully.")
-            elif meta_rows:
-                results["meta_merged"] = len(meta_rows)
 
             return results
 
@@ -435,83 +341,6 @@ class BQClient:
                         self.client.delete_table(stage_tbl, not_found_ok=True)
                 except Exception as exc:
                     print(f"Notice: Could not delete stage table {stage_tbl}: {exc}")
-
-    def reconcile_meta_lifecycle(
-        self,
-        latest_apify_run_id: str,
-        completed_at_iso: str | None = None,
-    ) -> int:
-        """Reconcile active status of Meta ads in BigQuery against latest successful scrape.
-        
-        Canonical rule: ACTIVE means confirmed active in the latest successful scrape.
-        Anything previously active but no longer confirmed active in the latest scrape is normalised to INACTIVE.
-        """
-        if not latest_apify_run_id:
-            print("Notice: No latest_apify_run_id provided, skipping lifecycle reconciliation.")
-            return 0
-
-        ts_clause = f"TIMESTAMP('{completed_at_iso}')" if completed_at_iso else "CURRENT_TIMESTAMP()"
-        reconcile_sql = f"""
-        MERGE `{self.project_id}.{self.dataset_id}.{DEFAULT_SPONSORS_TABLE}` AS target
-        USING (
-            WITH latest_run_meta AS (
-                SELECT
-                    meta_details.meta_ad_id,
-                    meta_details.is_active AS latest_raw_is_active,
-                    meta_details.loaded_at AS latest_loaded_at
-                FROM `{self.project_id}.{self.dataset_id}.{DEFAULT_SPONSORS_TABLE}`
-                WHERE meta_details.apify_run_id = '{latest_apify_run_id}'
-            )
-            SELECT
-                s.record_id,
-                STRUCT(
-                    s.meta_details.meta_ad_id,
-                    s.meta_details.page_name,
-                    s.meta_details.page_about,
-                    s.meta_details.display_format,
-                    CASE
-                        WHEN lrm.meta_ad_id IS NOT NULL AND lrm.latest_raw_is_active = TRUE THEN TRUE
-                        ELSE FALSE
-                    END AS is_active,
-                    s.meta_details.publisher_platform,
-                    s.meta_details.spend_json,
-                    s.meta_details.reach_estimate_json,
-                    s.meta_details.apify_dataset_id,
-                    s.meta_details.apify_run_id,
-                    s.meta_details.apify_task_id,
-                    s.meta_details.apify_actor_id,
-                    s.meta_details.loaded_at,
-                    s.meta_details.source_raw_json,
-                    CASE
-                        WHEN lrm.meta_ad_id IS NOT NULL AND lrm.latest_raw_is_active = TRUE THEN s.meta_details.loaded_at
-                        WHEN s.meta_details.is_active = TRUE THEN s.meta_details.loaded_at
-                        ELSE s.meta_details.last_seen_active_at
-                    END AS last_seen_active_at,
-                    CASE
-                        WHEN lrm.meta_ad_id IS NOT NULL AND lrm.latest_raw_is_active = FALSE THEN s.meta_details.loaded_at
-                        WHEN lrm.meta_ad_id IS NULL AND s.meta_details.is_active = TRUE THEN {ts_clause}
-                        ELSE s.meta_details.inactive_detected_at
-                    END AS inactive_detected_at
-                ) AS new_meta_details
-            FROM `{self.project_id}.{self.dataset_id}.{DEFAULT_SPONSORS_TABLE}` s
-            LEFT JOIN latest_run_meta lrm
-              ON s.meta_details.meta_ad_id = lrm.meta_ad_id
-            WHERE s.meta_details IS NOT NULL
-        ) AS source
-        ON target.record_id = source.record_id
-        WHEN MATCHED THEN
-          UPDATE SET
-            meta_details = source.new_meta_details
-        """
-        try:
-            print("Reconciling Meta campaign lifecycle statuses against latest scrape run...")
-            job, _ = self._run_tracked_query(reconcile_sql)
-            affected = job.num_dml_affected_rows or 0
-            print(f"Meta lifecycle reconciliation complete: {affected} records updated.")
-            return affected
-        except Exception as exc:
-            print(f"Warning: Meta lifecycle reconciliation failed: {exc}")
-            return 0
 
     def log_pipeline_run(
         self,

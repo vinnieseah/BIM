@@ -22,37 +22,6 @@ logger = logging.getLogger(__name__)
 
 PROJECT_ID = "asiaone-generative-ai"
 DATASET_ID = "branded_content"
-HUGINN_DATASET_ID = "huginn_social_monitoring"
-_LINKED_CACHE: TTLCache = TTLCache(maxsize=24, ttl=60)
-
-_SOCIAL_EXPLICIT_DISCLOSURE_RE = re.compile(
-    r"(?i)\b(?:brought\s+to\s+you\s+by|in\s+partnership\s+with|in\s+collaboration\s+with|sponsored\s+by|presented\s+by|powered\s+by)\s+([^\n.,;|#()\[\]]{2,80})"
-)
-_URL_EXTRACT_RE = re.compile(r"https?://[^\s\"'<>)\]]+")
-
-
-def _canonical_url_key(url: Any) -> str:
-    s = str(url or "").strip()
-    if not s:
-        return ""
-    s = s.split("#", 1)[0].split("?", 1)[0].strip().lower()
-    s = re.sub(r"^(?:https?://)?(?:www\.|m\.)?", "", s)
-    return s.rstrip("/")
-
-
-def _classify_social_post_signal(caption: Any) -> Dict[str, Any]:
-    text = str(caption or "")
-    matches: List[str] = []
-    for m in _SOCIAL_EXPLICIT_DISCLOSURE_RE.finditer(text):
-        cand = re.sub(r"\s+", " ", m.group(1)).strip(" :-.,")
-        if cand and cand.lower() not in {x.lower() for x in matches}:
-            matches.append(cand)
-    is_sponsored = bool(matches)
-    return {
-        "is_explicit_sponsored": is_sponsored,
-        "sponsorship_signal": "Sponsored Disclosure" if is_sponsored else "Organic / Editorial Share",
-        "extracted_sponsors": matches,
-    }
 GLOBAL_DATA_VERSION = 1
 VIEW_NAME = f"`{PROJECT_ID}.{DATASET_ID}.v_dashboard_content`"
 CONTENT_EXPLORER_TABLE = f"`{PROJECT_ID}.{DATASET_ID}.v_dashboard_content`"
@@ -704,12 +673,12 @@ class BigQueryDataService:
         agg_periods AS (
             SELECT
                 COUNT(DISTINCT IF(in_curr, record_id, NULL)) as curr_sponsored_content,
-                COUNT(DISTINCT IF(in_curr, package_id, NULL)) as curr_sponsored_packages,
+                COUNT(DISTINCT IF(in_curr, NULLIF(TRIM(package_id), ''), NULL)) as curr_sponsored_packages,
                 COUNT(DISTINCT IF(in_curr AND publisher IS NOT NULL AND TRIM(publisher) != '', publisher, NULL)) as curr_publishers_reached,
                 COUNT(DISTINCT IF(in_curr AND final_industry IS NOT NULL AND TRIM(final_industry) != '' AND LOWER(final_industry) != 'unclassified', final_industry, NULL)) as curr_industries_represented,
                 (SELECT curr_unique_sponsors FROM sponsor_period_counts) as curr_unique_sponsors,
                 COUNT(DISTINCT IF(in_prev, record_id, NULL)) as prev_sponsored_content,
-                COUNT(DISTINCT IF(in_prev, package_id, NULL)) as prev_sponsored_packages,
+                COUNT(DISTINCT IF(in_prev, NULLIF(TRIM(package_id), ''), NULL)) as prev_sponsored_packages,
                 (SELECT prev_unique_sponsors FROM sponsor_period_counts) as prev_unique_sponsors
             FROM filtered_view
         )
@@ -936,7 +905,7 @@ class BigQueryDataService:
         selected_kpis AS (
             SELECT
                 COUNT(DISTINCT record_id) AS total_content,
-                COUNT(DISTINCT CASE WHEN package_id IS NOT NULL THEN package_id END) AS total_packages,
+                COUNT(DISTINCT NULLIF(TRIM(package_id), '')) AS total_packages,
                 (SELECT total_sponsors FROM selected_sponsor_cnt) AS total_sponsors
             FROM selected_data
         ),
@@ -954,7 +923,7 @@ class BigQueryDataService:
                 COALESCE(group_sp_name, 'Unknown') AS name,
                 COUNT(DISTINCT record_id) AS count,
                 COUNT(DISTINCT publisher) AS publishers_used,
-                COUNT(DISTINCT package_id) AS package_count
+                COUNT(DISTINCT NULLIF(TRIM(package_id), '')) AS package_count
             FROM selected_data
             {"LEFT JOIN UNNEST(IF(ARRAY_LENGTH(reporting_group_names) > 0, reporting_group_names, [COALESCE(sponsor_display_name, 'Unknown')])) AS group_sp_name ON TRUE" if is_parent_pub else ", UNNEST([COALESCE(sponsor_display_name, 'Unknown')]) AS group_sp_name"}
             WHERE group_sp_name IS NOT NULL AND TRIM(group_sp_name) != ''
@@ -1123,7 +1092,7 @@ class BigQueryDataService:
         selected_kpis AS (
             SELECT
                 COUNT(DISTINCT record_id) AS total_content,
-                COUNT(DISTINCT CASE WHEN package_id IS NOT NULL THEN package_id END) AS total_packages,
+                COUNT(DISTINCT NULLIF(TRIM(package_id), '')) AS total_packages,
                 (SELECT total_sponsors FROM selected_sponsor_cnt) AS total_sponsors
             FROM selected_data
         ),
@@ -1132,7 +1101,7 @@ class BigQueryDataService:
                 COALESCE(group_sp_name, 'Unknown') AS name,
                 COUNT(DISTINCT record_id) AS count,
                 COUNT(DISTINCT publisher) AS publishers_used,
-                COUNT(DISTINCT package_id) AS package_count
+                COUNT(DISTINCT NULLIF(TRIM(package_id), '')) AS package_count
             FROM selected_data
             {"LEFT JOIN UNNEST(IF(ARRAY_LENGTH(reporting_group_names) > 0, reporting_group_names, [COALESCE(sponsor_display_name, 'Unknown')])) AS group_sp_name ON TRUE" if is_parent_ind else ", UNNEST([COALESCE(sponsor_display_name, 'Unknown')]) AS group_sp_name"}
             WHERE group_sp_name IS NOT NULL AND TRIM(group_sp_name) != ''
@@ -1332,7 +1301,7 @@ class BigQueryDataService:
         kpis AS (
             SELECT
                 COUNT(DISTINCT record_id) AS total_content,
-                COUNT(DISTINCT package_id) AS total_packages,
+                COUNT(DISTINCT NULLIF(TRIM(package_id), '')) AS total_packages,
                 COUNT(DISTINCT publisher) AS publishers_used,
                 COUNT(DISTINCT IF(publisher = 'AsiaOne', record_id, NULL)) AS asiaone_content,
                 MAX(published_date) AS latest_activity_date
@@ -1489,6 +1458,8 @@ class BigQueryDataService:
                 plt = "Facebook"
             elif raw_plt.lower() in ("instagram", "ig"):
                 plt = "Instagram"
+            elif raw_plt.lower() in ("tiktok", "tt"):
+                plt = "TikTok"
             elif raw_plt.lower() in ("telegram", "tg"):
                 plt = "Telegram"
             elif raw_url.startswith("http"):
@@ -1498,6 +1469,8 @@ class BigQueryDataService:
                     plt = "Facebook"
                 elif "instagram.com" in raw_url:
                     plt = "Instagram"
+                elif "tiktok.com" in raw_url:
+                    plt = "TikTok"
                 else:
                     plt = raw_plt or "Website"
             else:
@@ -1518,6 +1491,8 @@ class BigQueryDataService:
                     link_type = "facebook"
                 elif plt == "Instagram":
                     link_type = "instagram"
+                elif plt == "TikTok":
+                    link_type = "tiktok"
                 else:
                     link_type = "external"
             elif ad_id and plt in ("Facebook", "Instagram"):
@@ -1702,7 +1677,7 @@ class BigQueryDataService:
                 final_industry as industry,
                 publisher,
                 COUNT(DISTINCT record_id) as count,
-                COUNT(DISTINCT package_id) as packages,
+                COUNT(DISTINCT NULLIF(TRIM(package_id), '')) as packages,
                 COUNT(DISTINCT NULLIF(TRIM(sp_key), '')) as sponsors
             FROM base_filtered
             {"LEFT JOIN UNNEST(IF(ARRAY_LENGTH(reporting_group_ids) > 0, reporting_group_ids, IF(sponsor_id IS NOT NULL, [sponsor_id], CAST([] AS ARRAY<STRING>)))) AS sp_key ON TRUE" if is_parent_cm else ", UNNEST([sponsor_id]) AS sp_key"}
@@ -1816,7 +1791,7 @@ class BigQueryDataService:
             SELECT
                 group_sp_name as company,
                 COUNT(DISTINCT record_id) as cnt,
-                COUNT(DISTINCT package_id) as packages,
+                COUNT(DISTINCT NULLIF(TRIM(package_id), '')) as packages,
                 COUNT(DISTINCT publisher) as publishers_used
             FROM {VIEW_NAME}
             {"LEFT JOIN UNNEST(IF(ARRAY_LENGTH(reporting_group_names) > 0, reporting_group_names, [COALESCE(NULLIF(TRIM(normalized_sponsor), ''), '')])) AS group_sp_name ON TRUE" if is_parent_mode else f", UNNEST([{sp_name_expr}]) AS group_sp_name"}
@@ -1834,7 +1809,7 @@ class BigQueryDataService:
                 COALESCE({sp_name_expr}, 'Unknown') as company,
                 title,
                 COALESCE(publisher, 'Unknown') as publisher,
-                COALESCE(dashboard_platform, 'Meta') as platform,
+                COALESCE(dashboard_platform, 'Website') as platform,
                 published_date,
                 published_date as published_at,
                 published_end,
@@ -1849,8 +1824,7 @@ class BigQueryDataService:
                     ORDER BY COALESCE(processed_at, scraped_at, TIMESTAMP(published_date)) DESC
                 ) as rn
             FROM {VIEW_NAME}
-            WHERE {meta_condition}
-              AND published_date IS NOT NULL
+            WHERE published_date IS NOT NULL
               AND published_end IS NOT NULL
         ),
         valid_campaigns AS (
@@ -2096,7 +2070,7 @@ class BigQueryDataService:
                 "campaign": (chosen_title[:45] + "...") if len(chosen_title) > 45 else chosen_title,
                 "full_campaign": chosen_title or (r.company or "Campaign"),
                 "publisher": r.publisher or "Unknown",
-                "platform": r.platform or "Meta",
+                "platform": r.platform or "Website",
                 "start_date": start_str,
                 "end_date": end_str,
                 "raw_start_date": str(start_dt) if start_dt else None,
@@ -2114,7 +2088,7 @@ class BigQueryDataService:
         elif total_matching in (1, 2, 3, 4):
             display_note = f"Only {total_matching} campaign{'s' if total_matching > 1 else ''} found in this period."
         else:
-            display_note = "No Meta campaigns found in this period."
+            display_note = "No campaigns found in this period."
 
         has_ai_signals = False
         ai_signals = {}
@@ -2541,6 +2515,9 @@ class BigQueryDataService:
                 elif p_lower in ('instagram', 'ig'):
                     if 'Instagram' not in plat_list:
                         plat_list.append('Instagram')
+                elif p_lower in ('tiktok', 'tt'):
+                    if 'TikTok' not in plat_list:
+                        plat_list.append('TikTok')
                 elif p_lower in ('telegram', 'tg'):
                     if 'Telegram' not in plat_list:
                         plat_list.append('Telegram')
@@ -5933,368 +5910,4 @@ class BigQueryDataService:
             "review_flag": "Done",
             "current_review_flag": "Done",
             "human_review_status": "Final"
-        }
-
-    def get_linked_content_list(
-        self,
-        *,
-        page: int = 1,
-        limit: int = 15,
-        publisher: str = "All",
-        origin: str = "all",
-        signal: str = "all",
-        search: str = "",
-    ) -> Dict[str, Any]:
-        """Read-only paginated lookup of BIM sponsored records linked with Huginn social posts / articles."""
-        page = max(1, int(page or 1))
-        limit = max(1, min(50, int(limit or 15)))
-        pub_norm = (publisher or "All").strip()
-        origin_norm = (origin or "all").strip().lower()
-        signal_norm = (signal or "all").strip().lower()
-        search_norm = (search or "").strip().lower()
-
-        cache_key = ("linked_all", pub_norm, origin_norm, signal_norm, search_norm, page, limit)
-        if cache_key in _LINKED_CACHE:
-            return _LINKED_CACHE[cache_key]
-
-        base_sql = f"""
-        WITH post_urls AS (
-          SELECT
-            p.post_id,
-            p.social_platform,
-            p.profile,
-            p.url AS post_url,
-            p.postType AS post_type,
-            p.article_headline,
-            FORMAT_TIMESTAMP('%Y-%m-%d %H:%M SGT', p.post_time, 'Asia/Singapore') AS post_time_sgt,
-            UNIX_SECONDS(p.post_time) AS post_ts,
-            SUBSTR(COALESCE(p.caption, ''), 1, 320) AS caption_snippet,
-            LOWER(REGEXP_REPLACE(SPLIT(SPLIT(u, '?')[SAFE_OFFSET(0)], '#')[SAFE_OFFSET(0)], r'^(https?://)?(www\\.|m\\.)?|/$', '')) AS norm_url
-          FROM `{PROJECT_ID}.{HUGINN_DATASET_ID}.mastertable_posts` p,
-          UNNEST(REGEXP_EXTRACT_ALL(CONCAT(COALESCE(p.caption, ''), ' ', COALESCE(p.media_urls, '')), r'https?://[^\\s"\\\'<>\\)\\]]+')) AS u
-          WHERE p.post_time >= TIMESTAMP('2025-12-31 16:00:00+00')
-        ),
-        live_sponsors AS (
-          SELECT
-            s.record_id,
-            s.publisher,
-            s.title,
-            s.content_url,
-            LOWER(REGEXP_REPLACE(SPLIT(SPLIT(COALESCE(s.content_url, ''), '?')[SAFE_OFFSET(0)], '#')[SAFE_OFFSET(0)], r'^(https?://)?(www\\.|m\\.)?|/$', '')) AS norm_url,
-            FORMAT_TIMESTAMP('%Y-%m-%d', s.published_at, 'Asia/Singapore') AS published_date,
-            UNIX_SECONDS(s.published_at) AS pub_ts,
-            s.sponsors_raw,
-            (
-              s.scraped_at >= TIMESTAMP('2026-11-16 16:20:00+00')
-              AND s.scraped_at <= TIMESTAMP('2026-11-16 17:00:00+00')
-            ) AS is_huginn_recovery
-          FROM `{PROJECT_ID}.{DATASET_ID}.sponsors` s
-          WHERE s.published_at >= TIMESTAMP('2025-12-31 16:00:00+00')
-            AND s.content_url IS NOT NULL
-            AND s.deleted_at IS NULL
-        )
-        SELECT
-          s.record_id,
-          s.publisher,
-          s.title,
-          s.content_url,
-          s.published_date,
-          s.pub_ts,
-          s.sponsors_raw,
-          s.is_huginn_recovery,
-          pu.post_id,
-          pu.social_platform,
-          pu.profile,
-          pu.post_url,
-          pu.post_type,
-          pu.article_headline,
-          pu.post_time_sgt,
-          pu.post_ts,
-          pu.caption_snippet
-        FROM live_sponsors s
-        JOIN post_urls pu ON s.norm_url = pu.norm_url
-        ORDER BY s.pub_ts DESC, pu.post_ts DESC
-        LIMIT 500
-        """
-        try:
-            raw_rows = [dict(r) for r in self.client.query(base_sql).result()]
-        except Exception:
-            return {
-                "available": False,
-                "error": "Relationship telemetry unavailable.",
-                "items": [],
-                "total": 0,
-                "page": page,
-                "limit": limit,
-                "total_pages": 1,
-            }
-
-        grouped: Dict[str, Dict[str, Any]] = {}
-        for row in raw_rows:
-            rid = str(row.get("record_id") or "")
-            if not rid:
-                continue
-            item = grouped.get(rid)
-            if item is None:
-                sp_raw = [str(x) for x in (row.get("sponsors_raw") or []) if str(x).strip()]
-                item = {
-                    "record_id": rid,
-                    "publisher": row.get("publisher") or "",
-                    "title": row.get("title") or "Sponsored Content",
-                    "content_url": row.get("content_url") or "",
-                    "published_date": row.get("published_date") or "",
-                    "origin": "Huginn Recovery" if row.get("is_huginn_recovery") else "Apify",
-                    "is_huginn_recovery": bool(row.get("is_huginn_recovery")),
-                    "sponsors_raw": sp_raw,
-                    "linked_posts": [],
-                    "_seen_posts": set(),
-                    "_pub_ts": int(row.get("pub_ts") or 0),
-                }
-                grouped[rid] = item
-
-            post_key = str(row.get("post_id") or "") or str(row.get("post_url") or "")
-            if post_key and post_key in item["_seen_posts"]:
-                continue
-            if post_key:
-                item["_seen_posts"].add(post_key)
-
-            sig = _classify_social_post_signal(row.get("caption_snippet"))
-            item["linked_posts"].append(
-                {
-                    "post_id": row.get("post_id"),
-                    "social_platform": row.get("social_platform") or "social",
-                    "profile": row.get("profile") or "",
-                    "post_url": row.get("post_url") or "",
-                    "post_type": row.get("post_type") or "",
-                    "article_headline": row.get("article_headline") or "",
-                    "post_time_sgt": row.get("post_time_sgt") or "",
-                    "caption_snippet": row.get("caption_snippet") or "",
-                    "is_explicit_sponsored": sig["is_explicit_sponsored"],
-                    "sponsorship_signal": sig["sponsorship_signal"],
-                    "extracted_sponsors": sig["extracted_sponsors"],
-                    "link_basis": "Canonical URL Match",
-                }
-            )
-
-        filtered: List[Dict[str, Any]] = []
-        for item in grouped.values():
-            item.pop("_seen_posts", None)
-            item.pop("_pub_ts", None)
-            posts = item["linked_posts"]
-            item["linked_post_count"] = len(posts)
-            item["sponsored_post_count"] = sum(1 for p in posts if p["is_explicit_sponsored"])
-            item["organic_post_count"] = sum(1 for p in posts if not p["is_explicit_sponsored"])
-
-            if pub_norm and pub_norm.lower() != "all" and item["publisher"].lower() != pub_norm.lower():
-                continue
-            if origin_norm == "huginn" and not item["is_huginn_recovery"]:
-                continue
-            if origin_norm == "apify" and item["is_huginn_recovery"]:
-                continue
-            if signal_norm == "sponsored" and item["sponsored_post_count"] == 0:
-                continue
-            if signal_norm == "organic" and item["organic_post_count"] == 0:
-                continue
-            if search_norm:
-                blob = " ".join(
-                    [
-                        item["publisher"],
-                        item["title"],
-                        item["content_url"],
-                        " ".join(item["sponsors_raw"]),
-                        " ".join((p.get("profile") or "") + " " + (p.get("caption_snippet") or "") for p in posts),
-                    ]
-                ).lower()
-                if search_norm not in blob:
-                    continue
-            filtered.append(item)
-
-        total = len(filtered)
-        total_pages = max(1, math.ceil(total / limit))
-        offset = (page - 1) * limit
-        page_items = filtered[offset : offset + limit]
-
-        result = {
-            "available": True,
-            "total": total,
-            "page": page,
-            "limit": limit,
-            "total_pages": total_pages,
-            "items": page_items,
-        }
-        _LINKED_CACHE[cache_key] = result
-        return result
-
-    def get_record_linked_content(self, record_id: str) -> Dict[str, Any]:
-        """Fetch read-only Huginn mastertable_articles & mastertable_posts linked to a single BIM record."""
-        rid = str(record_id or "").strip()
-        if not rid:
-            return {"available": True, "found": False, "record": None, "huginn_articles": [], "linked_posts": []}
-
-        rec_sql = f"""
-        SELECT
-          s.record_id,
-          s.publisher,
-          s.title,
-          s.content_url,
-          s.content_text,
-          s.media_urls,
-          s.source_platform,
-          FORMAT_TIMESTAMP('%Y-%m-%d', s.published_at, 'Asia/Singapore') AS published_date,
-          s.sponsors_raw,
-          s.related_content,
-          (
-            s.scraped_at >= TIMESTAMP('2026-11-16 16:20:00+00')
-            AND s.scraped_at <= TIMESTAMP('2026-11-16 17:00:00+00')
-          ) AS is_huginn_recovery
-        FROM `{PROJECT_ID}.{DATASET_ID}.sponsors` s
-        WHERE s.record_id = @record_id
-        LIMIT 1
-        """
-        try:
-            rec_rows = list(
-                self.client.query(
-                    rec_sql,
-                    job_config=bigquery.QueryJobConfig(
-                        query_parameters=[bigquery.ScalarQueryParameter("record_id", "STRING", rid)]
-                    ),
-                ).result()
-            )
-        except Exception:
-            return {
-                "available": False,
-                "found": False,
-                "error": "Relationship telemetry unavailable.",
-                "record": None,
-                "huginn_articles": [],
-                "linked_posts": [],
-            }
-
-        if not rec_rows:
-            return {"available": True, "found": False, "record": None, "huginn_articles": [], "linked_posts": []}
-
-        r = dict(rec_rows[0])
-        candidate_urls: List[str] = []
-        for raw_u in [r.get("content_url")] + _URL_EXTRACT_RE.findall(
-            f"{r.get('content_text') or ''} {' '.join(r.get('media_urls') or [])}"
-        ):
-            ck = _canonical_url_key(raw_u)
-            if ck and ck not in candidate_urls:
-                candidate_urls.append(ck)
-
-        rel_items = []
-        for rc in (r.get("related_content") or []):
-            if isinstance(rc, dict) or hasattr(rc, "get"):
-                rel_items.append({
-                    "related_record_id": rc.get("related_record_id"),
-                    "related_url": rc.get("related_url"),
-                    "platform": rc.get("platform"),
-                    "publisher": rc.get("publisher"),
-                    "relationship_type": rc.get("relationship_type"),
-                    "discovery_method": rc.get("discovery_method"),
-                    "title": rc.get("title"),
-                    "discovered_at": str(rc.get("discovered_at") or ""),
-                })
-
-        record_info = {
-            "record_id": r.get("record_id"),
-            "publisher": r.get("publisher"),
-            "platform": "Website",
-            "format": "Article",
-            "title": r.get("title") or "Sponsored Content",
-            "content_url": r.get("content_url") or "",
-            "published_date": r.get("published_date") or "",
-            "sponsors_raw": [str(x) for x in (r.get("sponsors_raw") or []) if str(x).strip()],
-            "related_content": rel_items,
-        }
-
-        if not candidate_urls:
-            return {
-                "available": True,
-                "found": True,
-                "record": record_info,
-                "related_content": rel_items,
-                "huginn_articles": [],
-                "linked_posts": [],
-                "note": "Record has no external canonical URL to match against linked social posts." if not rel_items else "",
-            }
-
-        art_sql = f"""
-        SELECT
-          article_id,
-          publisher,
-          url,
-          headline,
-          pipeline_source,
-          FORMAT_TIMESTAMP('%Y-%m-%d', published_at, 'Asia/Singapore') AS published_date
-        FROM `{PROJECT_ID}.{HUGINN_DATASET_ID}.mastertable_articles`
-        WHERE LOWER(REGEXP_REPLACE(SPLIT(SPLIT(COALESCE(url, ''), '?')[SAFE_OFFSET(0)], '#')[SAFE_OFFSET(0)], r'^(https?://)?(www\\.|m\\.)?|/$', '')) IN UNNEST(@norm_urls)
-        LIMIT 10
-        """
-        post_sql = f"""
-        SELECT DISTINCT
-          p.post_id,
-          p.social_platform,
-          p.profile,
-          p.url AS post_url,
-          p.postType AS post_type,
-          p.article_headline,
-          FORMAT_TIMESTAMP('%Y-%m-%d %H:%M SGT', p.post_time, 'Asia/Singapore') AS post_time_sgt,
-          SUBSTR(COALESCE(p.caption, ''), 1, 320) AS caption_snippet
-        FROM `{PROJECT_ID}.{HUGINN_DATASET_ID}.mastertable_posts` p,
-        UNNEST(REGEXP_EXTRACT_ALL(CONCAT(COALESCE(p.caption, ''), ' ', COALESCE(p.media_urls, '')), r'https?://[^\\s"\\\'<>\\)\\]]+')) AS u
-        WHERE LOWER(REGEXP_REPLACE(SPLIT(SPLIT(u, '?')[SAFE_OFFSET(0)], '#')[SAFE_OFFSET(0)], r'^(https?://)?(www\\.|m\\.)?|/$', '')) IN UNNEST(@norm_urls)
-        ORDER BY post_time_sgt DESC
-        LIMIT 30
-        """
-        qcfg = bigquery.QueryJobConfig(
-            query_parameters=[bigquery.ArrayQueryParameter("norm_urls", "STRING", candidate_urls[:20])]
-        )
-        try:
-            h_articles = [dict(x) for x in self.client.query(art_sql, job_config=qcfg).result()]
-            raw_posts = [dict(x) for x in self.client.query(post_sql, job_config=qcfg).result()]
-        except Exception:
-            return {
-                "available": False,
-                "found": True,
-                "error": "Relationship telemetry unavailable.",
-                "record": record_info,
-                "related_content": rel_items,
-                "huginn_articles": [],
-                "linked_posts": [],
-            }
-
-        seen_posts = set()
-        linked_posts: List[Dict[str, Any]] = []
-        for p in raw_posts:
-            pkey = str(p.get("post_id") or "") or str(p.get("post_url") or "")
-            if pkey and pkey in seen_posts:
-                continue
-            if pkey:
-                seen_posts.add(pkey)
-            sig = _classify_social_post_signal(p.get("caption_snippet"))
-            linked_posts.append(
-                {
-                    "post_id": p.get("post_id"),
-                    "social_platform": p.get("social_platform") or "social",
-                    "profile": p.get("profile") or "",
-                    "post_url": p.get("post_url") or "",
-                    "post_type": p.get("post_type") or "",
-                    "article_headline": p.get("article_headline") or "",
-                    "post_time_sgt": p.get("post_time_sgt") or "",
-                    "caption_snippet": p.get("caption_snippet") or "",
-                    "is_explicit_sponsored": sig["is_explicit_sponsored"],
-                    "sponsorship_signal": sig["sponsorship_signal"],
-                    "extracted_sponsors": sig["extracted_sponsors"],
-                    "link_basis": "Canonical URL Match",
-                }
-            )
-
-        return {
-            "available": True,
-            "found": True,
-            "record": record_info,
-            "related_content": rel_items,
-            "huginn_articles": h_articles,
-            "linked_posts": linked_posts,
         }

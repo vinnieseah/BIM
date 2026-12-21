@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 from datetime import datetime
 from typing import Any, Dict
-from config import META_TASK_ID, TELEGRAM_TASK_ID, SGT_TZ
+from config import TELEGRAM_TASK_ID, SGT_TZ
 
 
 def build_adapted_task_input(
@@ -24,11 +24,7 @@ def build_adapted_task_input(
     start_iso_sgt = start_sgt.strftime("%Y-%m-%dT%H:%M:%S+08:00")
     end_iso_sgt = end_sgt.strftime("%Y-%m-%dT%H:%M:%S+08:00")
 
-    if task_id == META_TASK_ID:
-        # Meta Ads Task accepts date-only YYYY-MM-DD strings
-        run_input["startDate"] = start_sgt.strftime("%Y-%m-%d")
-        run_input["endDate"] = end_sgt.strftime("%Y-%m-%d")
-    elif task_id == TELEGRAM_TASK_ID:
+    if task_id == TELEGRAM_TASK_ID:
         # Telegram Task accepts date-only YYYY-MM-DD string for channelAfterDate
         run_input["channelAfterDate"] = start_sgt.strftime("%Y-%m-%d")
     else:

@@ -1,0 +1,25 @@
+# BIM V3.0 Sponsored Content Intelligence System
+# Production Dependencies (Cloud Run Jobs & Local Execution)
+
+# Core GCP & BigQuery
+google-cloud-bigquery>=3.14.0
+google-genai>=0.1.0
+
+# Data Processing & Fuzzy Matching
+pandas>=2.0.0
+numpy>=1.24.0
+rapidfuzz>=3.0.0
+pydantic>=2.0.0
+python-dateutil>=2.8.2
+pytz>=2023.3
+
+# Web Scraping & HTTP Clients
+beautifulsoup4>=4.12.0
+requests>=2.31.0
+httpx>=0.25.0
+
+# Telegram MTProto Ingestion
+telethon>=1.34.0
+
+# Testing
+pytest>=7.4.0

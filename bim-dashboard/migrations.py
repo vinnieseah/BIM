@@ -40,7 +40,10 @@ WITH parent_lookup AS (
 io_deduped AS (
   SELECT *
   FROM {ds}.industry_output`
-  QUALIFY ROW_NUMBER() OVER (PARTITION BY record_id ORDER BY processed_at DESC) = 1
+  QUALIFY ROW_NUMBER() OVER (
+    PARTITION BY record_id, COALESCE(resolved_sponsor_id, normalized_sponsor)
+    ORDER BY processed_at DESC
+  ) = 1
 )
 SELECT
     s.record_id,
@@ -145,15 +148,18 @@ SELECT
     CASE
         WHEN STARTS_WITH(s.record_id, 'facebook_') OR EXISTS (SELECT 1 FROM UNNEST(s.source_platform) sp WHERE LOWER(sp) = 'facebook') THEN 'Facebook'
         WHEN STARTS_WITH(s.record_id, 'instagram_') OR EXISTS (SELECT 1 FROM UNNEST(s.source_platform) sp WHERE LOWER(sp) = 'instagram') THEN 'Instagram'
-        WHEN s.meta_details.meta_ad_id IS NOT NULL OR STARTS_WITH(s.record_id, 'meta_') THEN 'Meta'
+        WHEN STARTS_WITH(s.record_id, 'tiktok_') OR EXISTS (SELECT 1 FROM UNNEST(s.source_platform) sp WHERE LOWER(sp) = 'tiktok') THEN 'TikTok'
         WHEN STARTS_WITH(s.record_id, 'telegram_') OR EXISTS (SELECT 1 FROM UNNEST(s.source_platform) sp WHERE LOWER(sp) = 'telegram') THEN 'Telegram'
-        ELSE 'Article'
+        ELSE 'Website'
     END AS dashboard_platform,
-    COALESCE(
-        s.meta_details.meta_ad_id,
-        (SELECT r.related_record_id FROM UNNEST(s.related_content) r WHERE r.relationship_type = 'PROMOTES_ARTICLE' LIMIT 1),
-        s.record_id
-    ) AS package_id
+    s.native_post_id,
+    s.native_url,
+    s.author_id,
+    s.author_name,
+    s.sponsorship_evidence,
+    s.disclosure_type,
+    s.campaign_id,
+    s.package_id AS package_id
 FROM {ds}.sponsors` AS s
 LEFT JOIN io_deduped AS io
     ON s.record_id = io.record_id
@@ -161,7 +167,8 @@ LEFT JOIN {ds}.dictionary` AS d
     ON io.resolved_sponsor_id = d.sponsor_id
 LEFT JOIN parent_lookup AS pl
     ON d.sponsor_id = pl.child_sponsor_id
-WHERE s.deleted_at IS NULL;
+WHERE s.deleted_at IS NULL
+  AND NOT (STARTS_WITH(s.record_id, 'meta_') OR s.meta_details.meta_ad_id IS NOT NULL);
 """
 
 
@@ -199,12 +206,28 @@ def apply_migrations(
     # 2. Extend dictionary with parent_ids array column if not present
     client.query(f"ALTER TABLE {ds}.dictionary` ADD COLUMN IF NOT EXISTS parent_ids ARRAY<STRING>").result()
 
-    # 3. Extend sponsors with consolidation columns
+    # 3. Archive historical Meta Ads data idempotently
+    archive_sql = f"""
+    CREATE TABLE IF NOT EXISTS {ds}.meta_ads_archive` AS
+    SELECT * FROM {ds}.sponsors`
+    WHERE (STARTS_WITH(record_id, 'meta_') OR meta_details.meta_ad_id IS NOT NULL);
+    """
+    client.query(archive_sql).result()
+
+    # 4. Extend sponsors with consolidation and V3.0 content columns
     sponsor_alters = [
         f"ALTER TABLE {ds}.sponsors` ADD COLUMN IF NOT EXISTS review_status STRING",
         f"ALTER TABLE {ds}.sponsors` ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP",
         f"ALTER TABLE {ds}.sponsors` ADD COLUMN IF NOT EXISTS deleted_by STRING",
         f"ALTER TABLE {ds}.sponsors` ADD COLUMN IF NOT EXISTS deletion_reason STRING",
+        f"ALTER TABLE {ds}.sponsors` ADD COLUMN IF NOT EXISTS native_post_id STRING",
+        f"ALTER TABLE {ds}.sponsors` ADD COLUMN IF NOT EXISTS native_url STRING",
+        f"ALTER TABLE {ds}.sponsors` ADD COLUMN IF NOT EXISTS author_id STRING",
+        f"ALTER TABLE {ds}.sponsors` ADD COLUMN IF NOT EXISTS author_name STRING",
+        f"ALTER TABLE {ds}.sponsors` ADD COLUMN IF NOT EXISTS sponsorship_evidence STRING",
+        f"ALTER TABLE {ds}.sponsors` ADD COLUMN IF NOT EXISTS disclosure_type STRING",
+        f"ALTER TABLE {ds}.sponsors` ADD COLUMN IF NOT EXISTS campaign_id STRING",
+        f"ALTER TABLE {ds}.sponsors` ADD COLUMN IF NOT EXISTS package_id STRING",
         f"""ALTER TABLE {ds}.sponsors` ADD COLUMN IF NOT EXISTS related_content ARRAY<STRUCT<
             related_record_id STRING,
             related_url STRING,
@@ -215,32 +238,14 @@ def apply_migrations(
             title STRING,
             discovered_at TIMESTAMP
         >>""",
-        f"""ALTER TABLE {ds}.sponsors` ADD COLUMN IF NOT EXISTS meta_details STRUCT<
-            meta_ad_id STRING,
-            page_name STRING,
-            page_about STRING,
-            display_format STRING,
-            is_active BOOL,
-            publisher_platform ARRAY<STRING>,
-            spend_json STRING,
-            reach_estimate_json STRING,
-            apify_dataset_id STRING,
-            apify_run_id STRING,
-            apify_task_id STRING,
-            apify_actor_id STRING,
-            loaded_at TIMESTAMP,
-            source_raw_json STRING,
-            last_seen_active_at TIMESTAMP,
-            inactive_detected_at TIMESTAMP
-        >""",
     ]
     for stmt in sponsor_alters:
         client.query(stmt).result()
 
-    # 4. Extend industry_output with resolution_status
+    # 5. Extend industry_output with resolution_status
     client.query(f"ALTER TABLE {ds}.industry_output` ADD COLUMN IF NOT EXISTS resolution_status STRING").result()
 
-    # 5. Update v_dashboard_content view
+    # 6. Update v_dashboard_content view
     client.query(build_v_dashboard_content_sql(project_id, dataset_id)).result()
 
     # Collect post-migration counts

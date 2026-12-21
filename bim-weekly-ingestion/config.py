@@ -14,7 +14,6 @@ SGT_TZ = timezone(timedelta(hours=8))
 DEFAULT_PROJECT_ID = os.environ.get("GCP_PROJECT", "asiaone-generative-ai")
 DEFAULT_DATASET_ID = os.environ.get("BQ_DATASET", "branded_content")
 DEFAULT_SPONSORS_TABLE = os.environ.get("BQ_SPONSORS_TABLE", "sponsors")
-DEFAULT_META_TABLE = os.environ.get("BQ_META_TABLE", "meta")
 DEFAULT_AUDIT_LOG_TABLE = os.environ.get("BQ_AUDIT_LOG_TABLE", "ingestion_runs")
 DEFAULT_RAW_DATASET_ID = os.environ.get("BQ_RAW_DATASET", "raw_ingestion")
 DEFAULT_RAW_TELEGRAM_TABLE = os.environ.get("BQ_RAW_TELEGRAM_TABLE", "telegram_posts")
@@ -35,9 +34,6 @@ WEBSITE_TASKS = {
     "The Straits Times": "VmkYTRhKWXq0v4CIQ",
 }
 
-# Meta Ads Apify Task ID
-META_TASK_ID = "BTfx84xdG8NwBy9q7"
-
 # Telegram Apify Task ID
 TELEGRAM_TASK_ID = "jkZK8AFBYBY74egxb"
 
@@ -57,26 +53,6 @@ SPONSORS_COLUMNS = [
     "scraped_at",
 ]
 
-META_COLUMNS = [
-    "record_id",
-    "meta_ad_id",
-    "page_name",
-    "page_about",
-    "display_format",
-    "is_active",
-    "publisher_platform",
-    "spend_json",
-    "reach_estimate_json",
-    "apify_dataset_id",
-    "apify_run_id",
-    "apify_task_id",
-    "apify_actor_id",
-    "loaded_at",
-    "source_raw_json",
-    "last_seen_active_at",
-    "inactive_detected_at",
-]
-
 SPONSORS_SCHEMA_SPEC = {
     "record_id": ("STRING", "REQUIRED"),
     "source_platform": ("STRING", "REPEATED"),
@@ -94,28 +70,15 @@ SPONSORS_SCHEMA_SPEC = {
     "deleted_at": ("TIMESTAMP", "NULLABLE"),
     "deleted_by": ("STRING", "NULLABLE"),
     "deletion_reason": ("STRING", "NULLABLE"),
-    "meta_details": ("RECORD", "NULLABLE"),
+    "native_post_id": ("STRING", "NULLABLE"),
+    "native_url": ("STRING", "NULLABLE"),
+    "author_id": ("STRING", "NULLABLE"),
+    "author_name": ("STRING", "NULLABLE"),
+    "sponsorship_evidence": ("STRING", "NULLABLE"),
+    "disclosure_type": ("STRING", "NULLABLE"),
+    "campaign_id": ("STRING", "NULLABLE"),
+    "package_id": ("STRING", "NULLABLE"),
     "related_content": ("RECORD", "REPEATED"),
-}
-
-META_SCHEMA_SPEC = {
-    "record_id": ("STRING", "REQUIRED"),
-    "meta_ad_id": ("STRING", "NULLABLE"),
-    "page_name": ("STRING", "NULLABLE"),
-    "page_about": ("STRING", "NULLABLE"),
-    "display_format": ("STRING", "NULLABLE"),
-    "is_active": ("BOOLEAN", "NULLABLE"),
-    "publisher_platform": ("STRING", "REPEATED"),
-    "spend_json": ("STRING", "NULLABLE"),
-    "reach_estimate_json": ("STRING", "NULLABLE"),
-    "apify_dataset_id": ("STRING", "NULLABLE"),
-    "apify_run_id": ("STRING", "NULLABLE"),
-    "apify_task_id": ("STRING", "NULLABLE"),
-    "apify_actor_id": ("STRING", "NULLABLE"),
-    "loaded_at": ("TIMESTAMP", "NULLABLE"),
-    "source_raw_json": ("STRING", "NULLABLE"),
-    "last_seen_active_at": ("TIMESTAMP", "NULLABLE"),
-    "inactive_detected_at": ("TIMESTAMP", "NULLABLE"),
 }
 
 RAW_TELEGRAM_SCHEMA_SPEC = {
@@ -141,10 +104,7 @@ AUDIT_LOG_SCHEMA_SPEC = {
     "mode": ("STRING", "NULLABLE"),
     "window_start": ("TIMESTAMP", "NULLABLE"),
     "window_end": ("TIMESTAMP", "NULLABLE"),
-    "meta_window_start": ("TIMESTAMP", "NULLABLE"),
-    "meta_window_end": ("TIMESTAMP", "NULLABLE"),
     "website_stats_json": ("JSON", "NULLABLE"),
-    "meta_stats_json": ("JSON", "NULLABLE"),
     "telegram_stats_json": ("JSON", "NULLABLE"),
     "status": ("STRING", "NULLABLE"),
     "started_at": ("TIMESTAMP", "NULLABLE"),

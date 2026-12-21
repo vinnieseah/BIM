@@ -555,41 +555,6 @@ async def get_pipeline_monitor_logs(
         raise HTTPException(status_code=500, detail="Failed to load pipeline monitor logs.")
 
 
-@app.get("/api/monitor/linked-content")
-async def get_monitor_linked_content(
-    page: int = Query(default=1, ge=1, le=100),
-    limit: int = Query(default=12, ge=1, le=50),
-    publisher: str = Query(default="All", max_length=80),
-    origin: str = Query(default="all", max_length=32),
-    signal: str = Query(default="all", max_length=32),
-    q: str = Query(default="", max_length=120),
-):
-    try:
-        payload = await asyncio.to_thread(
-            bq_service.get_linked_content_list,
-            page=page,
-            limit=limit,
-            publisher=publisher,
-            origin=origin,
-            signal=signal,
-            search=q,
-        )
-        return JSONResponse(content=payload)
-    except Exception as e:
-        print(f"Error in /api/monitor/linked-content: {e}")
-        raise HTTPException(status_code=500, detail="Failed to load linked content relationships.")
-
-
-@app.get("/api/content/{record_id}/linked-content")
-async def get_record_linked_content(record_id: str):
-    try:
-        payload = await asyncio.to_thread(bq_service.get_record_linked_content, record_id)
-        return JSONResponse(content=payload)
-    except Exception as e:
-        print(f"Error in /api/content/{record_id}/linked-content: {e}")
-        raise HTTPException(status_code=500, detail="Failed to load linked content for record.")
-
-
 # ---------------------------------------------------------
 # Core Dictionary & Resolved Sponsors APIs
 # ---------------------------------------------------------

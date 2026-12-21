@@ -162,23 +162,23 @@ def test_apify_low_headroom_warning_logs_and_returns_limits(monkeypatch, capsys)
 
 def test_evaluate_collection_failures():
     pubs_ok = {pub: {"status": "SUCCESS"} for pub in WEBSITE_TASKS}
-    failures, total = ingestion_main.evaluate_collection_failures({"publishers": pubs_ok}, None, None)
+    failures, total = ingestion_main.evaluate_collection_failures({"publishers": pubs_ok}, None)
     assert failures == []
-    assert total == 11
+    assert total == 10
 
     pubs_partial = dict(pubs_ok)
     pubs_partial["CNA"] = {"status": "FAILED", "error": "timeout"}
     failures_p, total_p = ingestion_main.evaluate_collection_failures(
-        {"publishers": pubs_partial}, "meta error", None
+        {"publishers": pubs_partial}, None
     )
-    assert len(failures_p) == 2
-    assert total_p == 11
+    assert len(failures_p) == 1
+    assert total_p == 10
 
     pubs_all_bad = {pub: {"status": "FAILED", "error": "down"} for pub in WEBSITE_TASKS}
     failures_all, total_all = ingestion_main.evaluate_collection_failures(
-        {"publishers": pubs_all_bad}, "meta down", "tg down"
+        {"publishers": pubs_all_bad}, "tg down"
     )
-    assert len(failures_all) == total_all == 11
+    assert len(failures_all) == total_all == 10
 
 
 class _FakeBQ:
@@ -189,9 +189,6 @@ class _FakeBQ:
         self.merged_calls: list[dict] = []
         self.audit_rows: list[dict] = []
 
-    def fetch_longest_active_meta_start(self, reporting_start_date):
-        return None
-
     def fetch_existing_raw_telegram_ids(self):
         return set()
 
@@ -200,9 +197,6 @@ class _FakeBQ:
 
     def merge_records(self, **kwargs):
         self.merged_calls.append(kwargs)
-
-    def reconcile_meta_lifecycle(self, latest_apify_run_id: str):
-        return 0
 
     def log_pipeline_run(self, audit_row: dict):
         self.audit_rows.append(audit_row)
@@ -253,7 +247,7 @@ def test_main_partial_failure_records_partial_failure_and_exits_1(monkeypatch, c
     monkeypatch.setattr(
         ingestion_main.ApifyClient,
         "preflight_check",
-        lambda self, task_ids=None, verify_tasks=True: {"username": "TEIG.OPS", "tasks_verified": 11},
+        lambda self, task_ids=None, verify_tasks=True: {"username": "TEIG.OPS", "tasks_verified": 10},
     )
 
     pubs = {pub: {"status": "SUCCESS", "raw": 0, "valid": 0} for pub in WEBSITE_TASKS}
@@ -267,11 +261,6 @@ def test_main_partial_failure_records_partial_failure_and_exits_1(monkeypatch, c
         ingestion_main,
         "run_website_pipeline",
         lambda **kwargs: ([sample_row], {"raw": 1, "valid": 1, "incoming_duplicates": 0, "skipped": 0, "publishers": pubs}),
-    )
-    monkeypatch.setattr(
-        ingestion_main,
-        "run_meta_pipeline",
-        lambda **kwargs: ([], [], {"raw": 0, "valid": 0, "incoming_duplicates": 0, "skipped": 0}),
     )
     monkeypatch.setattr(
         ingestion_main,
@@ -302,18 +291,13 @@ def test_main_zero_new_records_is_valid_success(monkeypatch, capsys):
     monkeypatch.setattr(
         ingestion_main.ApifyClient,
         "preflight_check",
-        lambda self, task_ids=None, verify_tasks=True: {"username": "TEIG.OPS", "tasks_verified": 11},
+        lambda self, task_ids=None, verify_tasks=True: {"username": "TEIG.OPS", "tasks_verified": 10},
     )
     pubs = {pub: {"status": "SUCCESS", "raw": 0, "valid": 0} for pub in WEBSITE_TASKS}
     monkeypatch.setattr(
         ingestion_main,
         "run_website_pipeline",
         lambda **kwargs: ([], {"raw": 0, "valid": 0, "incoming_duplicates": 0, "skipped": 0, "publishers": pubs}),
-    )
-    monkeypatch.setattr(
-        ingestion_main,
-        "run_meta_pipeline",
-        lambda **kwargs: ([], [], {"raw": 0, "valid": 0, "incoming_duplicates": 0, "skipped": 0}),
     )
     monkeypatch.setattr(
         ingestion_main,
@@ -360,7 +344,7 @@ def test_main_preflight_only_skips_scraping_and_bq_writes(monkeypatch, capsys):
     assert fake_bq_holder[0].merged_calls == []
 
 
-def test_telemetry_captures_all_11_sources_and_cost_completeness(monkeypatch):
+def test_telemetry_captures_all_10_sources_and_cost_completeness(monkeypatch):
     fake_bq_holder: list[_FakeBQ] = []
 
     def make_bq(project_id: str, dataset_id: str):
@@ -374,7 +358,7 @@ def test_telemetry_captures_all_11_sources_and_cost_completeness(monkeypatch):
     monkeypatch.setattr(
         ingestion_main.ApifyClient,
         "preflight_check",
-        lambda self, task_ids=None, verify_tasks=True: {"username": "TEIG.OPS", "tasks_verified": 11},
+        lambda self, task_ids=None, verify_tasks=True: {"username": "TEIG.OPS", "tasks_verified": 10},
     )
     pubs = {
         pub: {
@@ -395,15 +379,6 @@ def test_telemetry_captures_all_11_sources_and_cost_completeness(monkeypatch):
     )
     monkeypatch.setattr(
         ingestion_main,
-        "run_meta_pipeline",
-        lambda **kwargs: (
-            [],
-            [],
-            {"raw": 0, "valid": 0, "incoming_duplicates": 0, "skipped": 0, "apify_run_id": "meta_r1", "apify_status": "SUCCEEDED", "usage_usd": 0.25, "duration_s": 20.0},
-        ),
-    )
-    monkeypatch.setattr(
-        ingestion_main,
         "run_telegram_pipeline",
         lambda **kwargs: (
             [],
@@ -421,11 +396,11 @@ def test_telemetry_captures_all_11_sources_and_cost_completeness(monkeypatch):
     assert row["workflow_execution_id"] == "wf_exec_999"
     assert row["execution_type"] == "scheduled"
     tel = json.loads(row["telemetry_json"])
-    assert len(tel["sources"]) == 11
-    for expected_src in ["AsiaOne", "CNA", "Meta Ads", "Telegram"]:
+    assert len(tel["sources"]) == 10
+    for expected_src in ["AsiaOne", "CNA", "Telegram"]:
         assert expected_src in tel["sources"]
     assert tel["ingestion"]["apify_cost_complete"] is False  # CNA usage_usd is None
-    assert round(tel["ingestion"]["apify_cost_usd"], 2) == 1.10
+    assert round(tel["ingestion"]["apify_cost_usd"], 2) == 0.85
 
 
 def test_sponsor_extraction_quality_metrics():
@@ -496,83 +471,37 @@ def test_enrich_telegram_sponsors_from_cta_articles():
     assert tg_rows[1]["sponsors_raw"] == []
 
 
-def test_build_ingestion_telemetry_preserves_not_run_and_skipped_for_meta_telegram():
+def test_build_ingestion_telemetry_preserves_not_run_and_skipped_for_telegram():
     import main as ingestion_main
 
     tel = ingestion_main._build_ingestion_telemetry(
-        pipeline_run_id="huginn-backfill-test",
+        pipeline_run_id="backfill-test",
         workflow_execution_id=None,
-        execution_type="huginn_backfill_recovery",
+        execution_type="manual_backfill",
         duration_s=12.5,
         website_stats={"publishers": {}},
-        meta_stats={"status": "NOT_RUN"},
         telegram_stats={"status": "NOT_RUN"},
         telegram_apify_meta={},
         existing_sponsors_map={},
         bq_stats={},
-        huginn_stats={"status": "SUCCESS", "confirmed_sponsored": 28, "added": 26},
     )
-    meta = tel["sources"]["Meta Ads"]
     tg = tel["sources"]["Telegram"]
-    assert meta["status"] == "NOT_RUN"
-    assert meta["raw_items"] is None
-    assert meta["eligible_sponsored"] is None
-    assert meta["new_records"] is None
     assert tg["status"] == "NOT_RUN"
     assert tg["raw_items"] is None
     assert tg["eligible_sponsored"] is None
 
-    # Measured zero when Meta/Telegram actually ran remains SUCCEEDED_ZERO with explicit 0
+    # Measured zero when Telegram actually ran remains SUCCEEDED_ZERO with explicit 0
     tel_zero = ingestion_main._build_ingestion_telemetry(
         pipeline_run_id="weekly-zero-test",
         workflow_execution_id="wf_1",
         execution_type="scheduled",
         duration_s=8.0,
         website_stats={"publishers": {}},
-        meta_stats={"status": "SUCCEEDED_ZERO", "raw": 0, "eligible_sponsored": 0},
         telegram_stats={"raw": 0, "eligible_sponsored": 0},
         telegram_apify_meta={},
         existing_sponsors_map={},
         bq_stats={},
-        huginn_stats=None,
     )
-    assert tel_zero["sources"]["Meta Ads"]["status"] == "SUCCEEDED_ZERO"
-    assert tel_zero["sources"]["Meta Ads"]["eligible_sponsored"] == 0
     assert tel_zero["sources"]["Telegram"]["status"] == "SUCCEEDED_ZERO"
     assert tel_zero["sources"]["Telegram"]["eligible_sponsored"] == 0
-
-
-def test_huginn_restricted_to_scheduled_weekly_runs():
-    import argparse
-    import main as ingestion_main
-    from huginn_discovery import DEFAULT_HUGINN_LOOKBACK_DAYS
-
-    # Normal weekly default lookback matches weekly collection window boundary (0 extra days)
-    assert DEFAULT_HUGINN_LOOKBACK_DAYS == 0
-
-    base_args = argparse.Namespace(disable_huginn_discovery=False, force_huginn_discovery=False)
-
-    ok_sched, _ = ingestion_main.should_run_huginn_discovery("scheduled", base_args, is_dry_run=False, is_preflight=False)
-    assert ok_sched is True
-
-    for non_weekly in ("manual_backfill", "manual_classifier", "remediation", "preflight_only", "dry_run", "verification"):
-        run_flag, reason = ingestion_main.should_run_huginn_discovery(
-            non_weekly, base_args, is_dry_run=(non_weekly == "dry_run"), is_preflight=(non_weekly == "preflight_only")
-        )
-        assert run_flag is False, f"{non_weekly} unexpectedly enabled automatic Huginn discovery"
-        assert "skip" in reason.lower()
-
-    # Explicit manual flag / mode still allows ad-hoc recovery when requested
-    force_args = argparse.Namespace(disable_huginn_discovery=False, force_huginn_discovery=True)
-    ok_force, _ = ingestion_main.should_run_huginn_discovery("manual_backfill", force_args, is_dry_run=False, is_preflight=False)
-    assert ok_force is True
-    ok_rec, _ = ingestion_main.should_run_huginn_discovery("huginn_backfill_recovery", base_args, is_dry_run=False, is_preflight=False)
-    assert ok_rec is True
-
-    # Preflight & disable flag always override
-    ok_pre, _ = ingestion_main.should_run_huginn_discovery("scheduled", force_args, is_dry_run=False, is_preflight=True)
-    assert ok_pre is False
-    dis_args = argparse.Namespace(disable_huginn_discovery=True, force_huginn_discovery=True)
-    ok_dis, _ = ingestion_main.should_run_huginn_discovery("scheduled", dis_args, is_dry_run=False, is_preflight=False)
-    assert ok_dis is False
 
