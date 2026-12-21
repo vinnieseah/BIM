@@ -4,10 +4,10 @@ set -euo pipefail
 PROJECT_ID="asiaone-generative-ai"
 REGION="asia-southeast1"
 JOB_NAME="bim-weekly-ingestion"
-IMAGE_NAME="asia-southeast1-docker.pkg.dev/${PROJECT_ID}/bim-repository/${JOB_NAME}:latest"
+IMAGE_REPO="asia-southeast1-docker.pkg.dev/${PROJECT_ID}/bim-repository/${JOB_NAME}"
+IMAGE_NAME="${IMAGE_REPO}:latest"
 SA_NAME="bim-ingestion-sa"
 SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
-SECRET_NAME="APIFY_TOKEN"
 
 echo "=================================================="
 echo "DEPLOYING BIM WEEKLY INGESTION PIPELINE TO CLOUD RUN"
@@ -20,7 +20,6 @@ echo "=================================================="
 gcloud services enable \
   run.googleapis.com \
   artifactregistry.googleapis.com \
-  secretmanager.googleapis.com \
   bigquery.googleapis.com \
   cloudscheduler.googleapis.com \
   --project="${PROJECT_ID}"
@@ -55,26 +54,32 @@ gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
   --role="roles/bigquery.dataEditor" \
   --condition=None
 
-# Grant Secret Manager Secret Accessor on APIFY_API_TOKEN secret
-if gcloud secrets describe "${SECRET_NAME}" --project="${PROJECT_ID}" &>/dev/null; then
-  gcloud secrets add-iam-policy-binding "${SECRET_NAME}" \
-    --member="serviceAccount:${SA_EMAIL}" \
-    --role="roles/secretmanager.secretAccessor" \
-    --project="${PROJECT_ID}"
-fi
-
-# 5. Build and submit container image via Cloud Build
+# 5. Build and submit container image via Cloud Build and resolve immutable digest
 echo "Building and pushing container image..."
 gcloud builds submit --tag="${IMAGE_NAME}" --project="${PROJECT_ID}" .
+DIGEST="$(gcloud artifacts docker images describe "${IMAGE_NAME}" --project="${PROJECT_ID}" --format='value(image_summary.digest)')"
+if [[ -z "${DIGEST}" ]]; then
+  echo "ERROR: Failed to resolve immutable image digest for ${IMAGE_NAME}" >&2
+  exit 1
+fi
+IMMUTABLE_IMAGE="${IMAGE_REPO}@${DIGEST}"
 
-# 6. Deploy Cloud Run Job with Secret Manager integration
-echo "Deploying Cloud Run Job ${JOB_NAME}..."
+# 6. Deploy Cloud Run Job retaining the direct APIFY_API_TOKEN runtime env var configuration
+APIFY_ENV_VALUE="$(gcloud run jobs describe "${JOB_NAME}" --region="${REGION}" --project="${PROJECT_ID}" --format='value(spec.template.spec.template.spec.containers[0].env[?name=="APIFY_API_TOKEN"].value)' 2>/dev/null || true)"
+if [[ -z "${APIFY_ENV_VALUE}" ]]; then
+  APIFY_ENV_VALUE="${APIFY_API_TOKEN:-}"
+fi
+if [[ -z "${APIFY_ENV_VALUE}" ]]; then
+  echo "ERROR: APIFY_API_TOKEN must be present on Cloud Run Job ${JOB_NAME} or in local environment (without printing)." >&2
+  exit 1
+fi
+
+echo "Deploying Cloud Run Job ${JOB_NAME} with immutable image ${IMMUTABLE_IMAGE}..."
 gcloud run jobs deploy "${JOB_NAME}" \
-  --image="${IMAGE_NAME}" \
+  --image="${IMMUTABLE_IMAGE}" \
   --region="${REGION}" \
   --service-account="${SA_EMAIL}" \
-  --set-env-vars="GCP_PROJECT=${PROJECT_ID},BQ_DATASET=branded_content,TIMEZONE=Asia/Singapore" \
-  --set-secrets="APIFY_API_TOKEN=${SECRET_NAME}:latest" \
+  --update-env-vars="GCP_PROJECT=${PROJECT_ID},BQ_DATASET=branded_content,TIMEZONE=Asia/Singapore,BIM_IMAGE_DIGEST=${DIGEST}" \
   --args="--mode,weekly" \
   --tasks=1 \
   --max-retries=1 \

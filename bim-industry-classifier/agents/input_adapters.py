@@ -144,7 +144,6 @@ def _topic_from_row(title: Any, content_text: Any) -> str:
 def _bq_client(*, project_id: str, credentials_path: str | Path | None = None):
     from google.cloud import bigquery
     from google.oauth2 import service_account
-    import google.auth
 
     creds_path = credentials_path or os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
     if creds_path:
@@ -160,12 +159,25 @@ def _bq_client(*, project_id: str, credentials_path: str | Path | None = None):
                 scopes=["https://www.googleapis.com/auth/cloud-platform"],
             )
             return bigquery.Client(project=project_id, credentials=credentials)
-        else:
-            os.environ.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
 
-    # Standard Application Default Credentials (ADC) for Cloud Run / GCP runtime
-    credentials, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
-    return bigquery.Client(project=project_id, credentials=credentials)
+    # Fallback to repo default key or Cloud Run / Compute ADC
+    default_key = Path(__file__).resolve().parents[1] / "asiaone-generative-ai-546117a3fcb1.json"
+    if default_key.exists():
+        credentials = service_account.Credentials.from_service_account_file(
+            str(default_key),
+            scopes=["https://www.googleapis.com/auth/cloud-platform"],
+        )
+        return bigquery.Client(project=project_id, credentials=credentials)
+    return bigquery.Client(project=project_id)
+
+
+def _job_to_dataframe(job) -> pd.DataFrame:
+    """Converts a BigQuery QueryJob result to DataFrame without hard-failing if db-dtypes is absent."""
+    try:
+        return job.result().to_dataframe(create_bqstorage_client=False)
+    except Exception:
+        rows = [dict(r.items()) for r in job.result()]
+        return pd.DataFrame(rows)
 
 
 # BQ dictionary columns → Stage-1 Excel-style names
@@ -279,7 +291,7 @@ def fetch_dictionary_from_bigquery(
     """
     logger.info("Querying BigQuery dictionary %s.%s.%s ...", project_id, dataset, table)
     job = client.query(query)
-    raw = job.result().to_dataframe(create_bqstorage_client=False)
+    raw = _job_to_dataframe(job)
     logger.info("Fetched %d dictionary rows from BigQuery", len(raw))
     return normalize_bq_dictionary(raw)
 
@@ -355,91 +367,45 @@ def fetch_content_items(
     credentials_path: str | Path | None = None,
     row_limit: int | None = None,
     min_sponsors: int | None = None,
-    only_unclassified: bool = False,
-    record_ids: list[str] | None = None,
-    start_date: str | None = None,
-    end_date: str | None = None,
 ) -> pd.DataFrame:
-    """Load rows from BigQuery branded_content.sponsors with optional incremental/unclassified filter."""
+    """Load rows from BigQuery branded_content.sponsors."""
     client = _bq_client(project_id=project_id, credentials_path=credentials_path)
     table_id = f"`{project_id}.{dataset}.{table}`"
-    industry_output_table = f"`{project_id}.{dataset}.industry_output`"
-    deleted_table = f"`{project_id}.{dataset}.deleted_records`"
-
-    conditions: list[str] = []
-
-    if only_unclassified:
-        conditions.append(
-            f"""NOT EXISTS (
-                SELECT 1 FROM {industry_output_table} io
-                WHERE io.record_id = s.record_id AND io.method LIKE 'human_review%'
-            )"""
-        )
-        conditions.append(
-            f"""NOT EXISTS (
-                SELECT 1 FROM {deleted_table} d
-                WHERE d.record_id = s.record_id
-            )"""
-        )
-        conditions.append(
-            f"""NOT EXISTS (
-                SELECT 1 FROM {industry_output_table} io2
-                WHERE io2.record_id = s.record_id
-            )"""
-        )
-    else:
-        # Exclude deleted tombstones
-        conditions.append(
-            f"""NOT EXISTS (
-                SELECT 1 FROM {deleted_table} d
-                WHERE d.record_id = s.record_id
-            )"""
-        )
-
-    if record_ids:
-        clean_ids = [f"'{str(r).strip()}'" for r in record_ids if str(r).strip()]
-        if clean_ids:
-            conditions.append(f"s.record_id IN ({', '.join(clean_ids)})")
-
-    if start_date:
-        conditions.append(f"DATE(s.published_at) >= DATE('{start_date}')")
-    if end_date:
-        conditions.append(f"DATE(s.published_at) <= DATE('{end_date}')")
-
-    if min_sponsors is not None and int(min_sponsors) > 1:
-        conditions.append(f"ARRAY_LENGTH(s.sponsors_raw) >= {int(min_sponsors)}")
-
     where_clause = ""
-    if conditions:
-        where_clause = "\nWHERE " + "\n  AND ".join(conditions)
-
+    if min_sponsors is not None and int(min_sponsors) > 1:
+        where_clause = (
+            f"\nWHERE ARRAY_LENGTH(sponsors_raw) >= {int(min_sponsors)}"
+        )
     limit_clause = ""
     if row_limit is not None and int(row_limit) > 0:
         limit_clause = f"\nLIMIT {int(row_limit)}"
-
     query = f"""
         SELECT
-          s.record_id,
-          s.source_platform,
-          s.content_type,
-          s.publisher,
-          s.content_url,
-          s.title,
-          s.content_text,
-          s.published_at,
-          s.sponsors_raw
-        FROM {table_id} s{where_clause}{limit_clause}
+          record_id,
+          source_platform,
+          content_type,
+          publisher,
+          content_url,
+          title,
+          content_text,
+          published_at,
+          sponsors_raw
+        FROM {table_id}{where_clause}{limit_clause}
     """
+    extras = []
+    if where_clause:
+        extras.append(f"ARRAY_LENGTH(sponsors_raw) >= {int(min_sponsors)}")
+    if limit_clause:
+        extras.append(f"LIMIT {int(row_limit)}")
     logger.info(
-        "Querying BigQuery %s.%s.%s (only_unclassified=%s, limit=%s) ...",
+        "Querying BigQuery %s.%s.%s%s ...",
         project_id,
         dataset,
         table,
-        only_unclassified,
-        row_limit,
+        f" ({', '.join(extras)})" if extras else "",
     )
     job = client.query(query)
-    df = job.result().to_dataframe(create_bqstorage_client=False)
+    df = _job_to_dataframe(job)
     logger.info("Fetched %d sponsors rows from BigQuery", len(df))
     return df
 
@@ -453,10 +419,6 @@ def build_prelim_from_bigquery(
     credentials_path: str | Path | None = None,
     row_limit: int | None = None,
     min_sponsors: int | None = None,
-    only_unclassified: bool = False,
-    record_ids: list[str] | None = None,
-    start_date: str | None = None,
-    end_date: str | None = None,
 ) -> pd.DataFrame:
     """Fetch BQ → Prelim DataFrame; optionally write local Excel cache."""
     raw = fetch_content_items(
@@ -466,10 +428,6 @@ def build_prelim_from_bigquery(
         credentials_path=credentials_path,
         row_limit=row_limit,
         min_sponsors=min_sponsors,
-        only_unclassified=only_unclassified,
-        record_ids=record_ids,
-        start_date=start_date,
-        end_date=end_date,
     )
     prelim = content_items_to_prelim(raw)
 
@@ -515,8 +473,6 @@ def build_industry_output_rows(
             record_id = f"missing::{i}"
 
         conf = rev.get("Confidence")
-        if conf is None or str(conf).strip() == "":
-            conf = pipe.get("Final Confidence") or pipe.get("Industry Confidence")
         try:
             conf_f = float(conf) if conf is not None and str(conf).strip() != "" else None
         except (TypeError, ValueError):
@@ -524,7 +480,7 @@ def build_industry_output_rows(
 
         resolved = str(rev.get("Sponsor ID") or "").strip() or None
         normalized = (
-            str(rev.get("Canonical Sponsor") or pipe.get("Canonical Name") or pipe.get("Sponsor Name") or "").strip()
+            str(rev.get("Canonical Sponsor") or pipe.get("Canonical Name") or "").strip()
             or None
         )
         if industry_agent is not None and normalized:
@@ -537,19 +493,17 @@ def build_industry_output_rows(
         final_industry = (
             str(
                 rev.get("Predicted Industry")
-                or pipe.get("Final Industry")
                 or pipe.get("Predicted Industry")
                 or ""
             ).strip()
+            or None
         )
-        if final_industry and final_industry.lower() in ("nan", "none", "null", "unclassified"):
-            final_industry = None
         if industry_agent is not None and final_industry:
-            snapped = industry_agent._snap_industry(final_industry, keep_if_unknown=False)
+            snapped = industry_agent._snap_industry(final_industry)
             final_industry = snapped or None
         review_flag = str(rev.get("Review Flag") or "").strip() or None
         method = (
-            str(pipe.get("Final Source") or pipe.get("Industry Source") or rev.get("_prediction_source") or "").strip()
+            str(pipe.get("Industry Source") or rev.get("_prediction_source") or "").strip()
             or None
         )
 
@@ -593,16 +547,10 @@ def upload_industry_output_to_bigquery(
     *,
     project_id: str,
     dataset: str,
-    table: str = "industry_output",
-    review_table: str = "dashboard_review",
+    table: str,
     credentials_path: str | Path | None = None,
 ) -> str:
-    """
-    Merge rows into branded_content.industry_output and route review rows to dashboard_review.
-    Enforces Record-Level Human Review Precedence:
-    If any human review row (method LIKE 'human_review%') exists for a record_id,
-    machine predictions will NOT overwrite or insert competing rows for that record_id.
-    """
+    """Append rows to branded_content.industry_output."""
     from google.cloud import bigquery
 
     if industry_df.empty:
@@ -610,18 +558,13 @@ def upload_industry_output_to_bigquery(
         return f"{project_id}.{dataset}.{table}"
 
     client = _bq_client(project_id=project_id, credentials_path=credentials_path)
-    target_table_id = f"`{project_id}.{dataset}.{table}`"
-    review_table_id = f"`{project_id}.{dataset}.{review_table}`"
+    table_id = f"{project_id}.{dataset}.{table}"
 
     upload_df = industry_df[INDUSTRY_OUTPUT_COLUMNS].copy()
     upload_df["processed_at"] = pd.to_datetime(upload_df["processed_at"], utc=True)
 
-    # 1. Load into temporary staging table
-    temp_table_name = f"_staging_industry_output_{uuid.uuid4().hex[:8]}"
-    temp_table_id = f"{project_id}.{dataset}.{temp_table_name}"
-
     job_config = bigquery.LoadJobConfig(
-        write_disposition=bigquery.WriteDisposition.WRITE_TRUNCATE,
+        write_disposition=bigquery.WriteDisposition.WRITE_APPEND,
         schema=[
             bigquery.SchemaField("output_id", "STRING", mode="REQUIRED"),
             bigquery.SchemaField("record_id", "STRING", mode="REQUIRED"),
@@ -634,102 +577,8 @@ def upload_industry_output_to_bigquery(
             bigquery.SchemaField("processed_at", "TIMESTAMP", mode="REQUIRED"),
         ],
     )
-    logger.info("Loading %d rows to staging table %s ...", len(upload_df), temp_table_id)
-    load_job = client.load_table_from_dataframe(upload_df, temp_table_id, job_config=job_config)
-    load_job.result()
-
-    try:
-        # 2. Merge into industry_output with record-level human precedence guard
-        merge_query = f"""
-            MERGE INTO {target_table_id} T
-            USING (
-              SELECT S.*
-              FROM `{temp_table_id}` S
-              WHERE NOT EXISTS (
-                SELECT 1 FROM {target_table_id} existing
-                WHERE existing.record_id = S.record_id AND existing.method LIKE 'human_review%'
-              )
-            ) S
-            ON T.record_id = S.record_id AND IFNULL(T.normalized_sponsor, '') = IFNULL(S.normalized_sponsor, '')
-            WHEN MATCHED AND (T.method IS NULL OR NOT T.method LIKE 'human_review%') THEN
-              UPDATE SET
-                resolved_sponsor_id = S.resolved_sponsor_id,
-                final_industry = S.final_industry,
-                confidence_score = S.confidence_score,
-                review_flag = S.review_flag,
-                method = S.method,
-                processed_at = S.processed_at
-            WHEN NOT MATCHED THEN
-              INSERT (output_id, record_id, resolved_sponsor_id, normalized_sponsor, final_industry, confidence_score, review_flag, method, processed_at)
-              VALUES (S.output_id, S.record_id, S.resolved_sponsor_id, S.normalized_sponsor, S.final_industry, S.confidence_score, S.review_flag, S.method, S.processed_at)
-        """
-        logger.info("Executing MERGE into %s ...", target_table_id)
-        merge_job = client.query(merge_query)
-        merge_job.result()
-        logger.info("MERGE complete for %s (num_dml_affected_rows: %s)", target_table_id, merge_job.num_dml_affected_rows)
-
-        # 3. Route review-needed records into dashboard_review
-        review_merge_query = f"""
-            MERGE INTO {review_table_id} T
-            USING (
-              SELECT 
-                CONCAT(S.record_id, '|', IFNULL(T.normalized_sponsor, '')) AS review_item_key,
-                S.record_id,
-                S.publisher,
-                S.content_url,
-                S.title,
-                S.content_text,
-                S.published_at,
-                DATE(S.published_at, 'Asia/Singapore') AS published_date,
-                IFNULL(S.sponsors_raw, CAST([] AS ARRAY<STRING>)) AS sponsors_raw,
-                ARRAY_TO_STRING(S.sponsors_raw, ', ') AS raw_sponsor,
-                T.resolved_sponsor_id,
-                T.normalized_sponsor,
-                T.resolved_sponsor_id AS sponsor_key,
-                T.final_industry,
-                T.review_flag AS original_review_flag,
-                T.review_flag AS current_review_flag,
-                'Pending' AS human_review_status,
-                T.confidence_score,
-                T.method AS classification_method,
-                CURRENT_TIMESTAMP() AS review_created_at,
-                CURRENT_TIMESTAMP() AS created_at,
-                CURRENT_TIMESTAMP() AS updated_at
-              FROM `{temp_table_id}` T
-              LEFT JOIN `{project_id}.{dataset}.sponsors` S ON T.record_id = S.record_id
-              WHERE T.review_flag IN ('Resolve', 'Check', 'Needs Check')
-            ) S
-            ON T.record_id = S.record_id
-            WHEN NOT MATCHED THEN
-              INSERT (
-                review_item_key, record_id, publisher, content_url, title, content_text,
-                published_at, published_date, sponsors_raw, raw_sponsor, resolved_sponsor_id,
-                normalized_sponsor, sponsor_key, final_industry, original_review_flag,
-                current_review_flag, human_review_status, confidence_score,
-                classification_method, review_created_at, created_at, updated_at
-              )
-              VALUES (
-                S.review_item_key, S.record_id, S.publisher, S.content_url, S.title, S.content_text,
-                S.published_at, S.published_date, S.sponsors_raw, S.raw_sponsor, S.resolved_sponsor_id,
-                S.normalized_sponsor, S.sponsor_key, S.final_industry, S.original_review_flag,
-                S.current_review_flag, S.human_review_status, S.confidence_score,
-                S.classification_method, S.review_created_at, S.created_at, S.updated_at
-              )
-        """
-        try:
-            logger.info("Routing review items into %s ...", review_table_id)
-            rev_job = client.query(review_merge_query)
-            rev_job.result()
-            logger.info("Review routing complete for %s (affected rows: %s)", review_table_id, rev_job.num_dml_affected_rows)
-        except Exception as rev_err:
-            logger.warning("Could not merge to review table %s: %s", review_table_id, rev_err)
-
-    finally:
-        # 4. Clean up staging table
-        try:
-            client.delete_table(temp_table_id, not_found_ok=True)
-            logger.debug("Cleaned up staging table %s", temp_table_id)
-        except Exception as del_err:
-            logger.warning("Failed to delete staging table %s: %s", temp_table_id, del_err)
-
-    return f"{project_id}.{dataset}.{table}"
+    logger.info("Uploading %d rows to BigQuery %s ...", len(upload_df), table_id)
+    job = client.load_table_from_dataframe(upload_df, table_id, job_config=job_config)
+    job.result()
+    logger.info("Upload complete: %s (%d rows appended)", table_id, len(upload_df))
+    return table_id

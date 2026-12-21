@@ -1,36 +1,14 @@
-# Python byte code and virtualenvs
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
 .env
-.env.*
-.venv
-venv/
-
-# Pytest and testing caches
-.pytest_cache/
-.coverage
-htmlcov/
-*.log
-
-# Editor and OS
-.DS_Store
-Thumbs.db
-.idea/
-.vscode/
-
-# GCP Service Account Keys & Secrets
 asiaone-generative-ai-*.json
-*.key.json
-*secret*.json
-service_account*.json
-.credentials/
-
-# Temporary artifacts & scratch dumps
-scratch/
-output/
-data/runtime/
-*.tmp
-*.bak
-~$*
+venv
+venv_dev/
+*.pyc
+__pycache__/
+.pytest_cache/
+qdrant_storage/
+agents/qdrant_storage/
+data/runtime/pipeline_cache.json
+data/runtime/pipeline_cache_pre_*.json
+data/runtime/_tmp_*.xlsx
+config/pipeline_input.path
+output/~$*

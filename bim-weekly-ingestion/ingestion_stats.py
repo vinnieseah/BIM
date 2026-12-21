@@ -209,3 +209,54 @@ def format_ingestion_summary_report(
     ]
     return "\n".join(lines)
 
+
+def evaluate_sponsor_extraction_quality(records: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Measure original sponsor extraction quality across normalized eligible sponsored records."""
+    import re
+    from config import SGT_TZ, parse_timestamp
+
+    missing_titles = 0
+    missing_urls = 0
+    missing_original_sponsors = 0
+    malformed_sponsor_labels = 0
+    excessive_text_sponsor_labels = 0
+    pub_dates_sgt: List[str] = []
+
+    for rec in records:
+        if not str(rec.get("title") or "").strip():
+            missing_titles += 1
+        if not str(rec.get("content_url") or "").strip():
+            missing_urls += 1
+        raw_list = rec.get("sponsors_raw") or []
+        clean_labels = [str(x).strip() for x in raw_list if str(x or "").strip()]
+        if not clean_labels:
+            missing_original_sponsors += 1
+        else:
+            has_malformed = False
+            has_excessive = False
+            for lbl in clean_labels:
+                if len(lbl) > 80 or len(lbl.split()) >= 10:
+                    has_excessive = True
+                if re.search(r"<[^>]+>|https?://|[\{\}\[\]]|^[\\W_]+$", lbl):
+                    has_malformed = True
+            if has_malformed or has_excessive:
+                malformed_sponsor_labels += 1
+            if has_excessive:
+                excessive_text_sponsor_labels += 1
+
+        pub_dt = parse_timestamp(rec.get("published_at"))
+        if pub_dt is not None:
+            pub_dates_sgt.append(pub_dt.astimezone(SGT_TZ).date().isoformat())
+
+    return {
+        "eligible_sponsored": len(records),
+        "missing_titles": missing_titles,
+        "missing_urls": missing_urls,
+        "missing_original_sponsors": missing_original_sponsors,
+        "malformed_sponsor_labels": malformed_sponsor_labels,
+        "excessive_text_sponsor_labels": excessive_text_sponsor_labels,
+        "earliest_valid_pub_sgt": min(pub_dates_sgt) if pub_dates_sgt else None,
+        "latest_valid_pub_sgt": max(pub_dates_sgt) if pub_dates_sgt else None,
+    }
+
+

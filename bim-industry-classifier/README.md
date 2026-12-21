@@ -1,109 +1,35 @@
-# BIM Industry Classifier
+# BIM V2.2 Industry Classifier
 
-Standardise sponsor names and assign industries for branded / sponsored content.
+Standardizes sponsor names and assigns authoritative BigQuery dictionary industries for branded and sponsored content collected from 9 websites, Meta Ads Library, and Telegram.
 
-## Pipeline
-- Stage 1 exact sponsor match against BigQuery `branded_content.dictionary` (false exact matches must stay **0**)
-- Stage 2 hybrid retrieval: dense + sparse embeddings in Qdrant, CrossEncoder rerank
-- Stage 3 Gemini + Google Search grounding for standardisation / industry validation, constrained to dictionary `New Sector` labels
-- **Input:** BigQuery `branded_content.sponsors` (`BQ_ROW_LIMIT`; one pipeline row per sponsor in `sponsors_raw`)
-- **Dictionary:** BigQuery `branded_content.dictionary` (Context Rules optional from local Excel)
-- **Outputs:** `output/industry_output.csv` and append to BigQuery `branded_content.industry_output`
-
-### Review scoring
-| Flag | Meaning |
-|------|---------|
-| No Review | High-confidence dictionary / prediction path |
-| Check | Needs review (new sponsor, alias, etc.) |
-| Resolve | Missing or low-confidence commercial sponsor |
-
-Confidence thresholds (`config/dictionary.toml`): Resolve &lt; **0.60**, No Review ≥ **0.80**.
-
-## Models
-
-| Role | Model |
-|------|--------|
-| Dense embeddings | `all-MiniLM-L6-v2` |
-| Sparse embeddings | `Qdrant/bm25` |
-| Reranker | `Alibaba-NLP/gte-reranker-modernbert-base` |
-| LLM | `gemini-2.5-flash-lite` (constructor default) |
-| Grounding | Gemini Google Search |
+## Pipeline Architecture (`BIMV22Matcher`)
+- **Entrypoint:** `pipeline.py` (Cloud Run Job `bim-industry-classifier`, `ONLY_UNCLASSIFIED=true` by default)
+- **Tier 1:** Safe exact matching, Unicode/punctuation normalization, and contextual disambiguation (e.g., `Home Team` → MHA `SP0209`, `ActiveSG` → Sport Singapore `SP0250`)
+- **Tier 2 / 3:** Canonical/alias exact match, corporate/country suffix stripping, guarded space/compound sponsor splitting
+- **Tier 4:** Guarded RapidFuzz fuzzy similarity
+- **Tier 5:** Missing sponsor & CTA shortlink / companion-article attribution recovery (preserving original `sponsors_raw` provenance)
+- **Tier 6:** Grounded Vertex AI (`gemini-2.5-flash`) + Google Search Grounding for dictionary/new-entity research constrained to authoritative dictionary sectors
+- **Tier 7:** Unresolved fallback routed to `branded_content.dashboard_review` for Human Review
+- **Inputs:** BigQuery `branded_content.sponsors` (`2026-01-01 SGT` onward) and `branded_content.dictionary`
+- **Outputs:** Atomic transaction to `branded_content.industry_output` + idempotent `MERGE` to `branded_content.dashboard_review`
 
 ## Structure
 
-```
-project/
-├── agents/                 # standardisation, industry, dictionary, cache, input_adapters
-├── scripts/                # prepare_input, run_pipeline
-├── config/                 # dictionary.toml
-├── data/                   # Dictionary.xlsx, prelim_data.xlsx, reference/, runtime/
+```text
+extracted_repo/
+├── agents/
+│   ├── bim_v2_2_engine.py     # BIMV22Matcher tiers 1-7 & grounded CTA recovery
+│   ├── bim_v2_2_pipeline.py   # Batch helper & review grouping keys
+│   └── input_adapters.py      # BigQuery row normalization & schemas
 ├── tests/
-├── output/                 # industry_output.csv
-├── requirements.txt
-└── README.md
+├── pipeline.py                # Cloud Run Job entrypoint
+├── Dockerfile                 # Clean V2.2 container build
+├── deploy_v2_2.sh             # Cloud Build + @sha256 immutable Cloud Run Job deploy
+└── requirements.cloud.txt     # Minimal cloud runtime dependencies
 ```
 
-## Install
+## Run Tests
 
 ```bash
-python -m venv venv
-venv\Scripts\activate
-pip install -r requirements.txt
-```
-
-## Environment
-
-Set in `.env` (or your shell):
-
-- `GCLOUD_PROJECT` (optional; BQ project is also in `dictionary.toml`)
-- `GOOGLE_APPLICATION_CREDENTIALS` — path to the `asiaone-generative-ai` service-account JSON
-
-## BigQuery
-
-Configured in `config/dictionary.toml`:
-
-| Setting | Value |
-|---------|--------|
-| Project | `asiaone-generative-ai` |
-| Read content | `branded_content.sponsors` |
-| Read dictionary | `branded_content.dictionary` |
-| Write | `branded_content.industry_output` (append after each run) |
-| Row limit | `BQ_ROW_LIMIT` (`0` = all) |
-
-### Input mapping (`sponsors` → Prelim)
-
-| BQ field | Prelim / pipeline |
-|----------|-------------------|
-| `sponsors_raw` ARRAY e.g. `['Visa', 'Sony']` | Exploded → one row per sponsor (`Extracted Sponsor`) |
-| `record_id` | `Record ID` |
-| `title` else `content_text` | `Topic` |
-| `content_url` | `URL` |
-| `publisher` | `Publisher` |
-| `source_platform` ARRAY (else `content_type`) | `Source Channel` (joined with ` | `) |
-| `published_at` | Publication Month/Year/Date/Time |
-
-### Output schema (`industry_output`)
-
-| Column | Source |
-|--------|--------|
-| `output_id` | UUID per row |
-| `record_id` | input `record_id` |
-| `resolved_sponsor_id` | dictionary Sponsor ID (when matched) |
-| `normalized_sponsor` | canonical sponsor name |
-| `final_industry` | predicted industry (dictionary `New Sector` only) |
-| `confidence_score` | classification confidence |
-| `review_flag` | No Review / Check / Resolve |
-| `method` | pipeline source (e.g. `stage1_exact`) |
-| `processed_at` | run timestamp |
-
-Grain: one row per `(record_id, sponsor)`.
-
-## Commands
-
-```powershell
-python scripts/run_pipeline.py
-python scripts/run_pipeline.py --skip-bq-upload
-python scripts/run_pipeline.py --skip-prepare
-python scripts/run_pipeline.py --input path\to\your_data.xlsx
-python scripts/prepare_input.py
+pytest tests -v
 ```

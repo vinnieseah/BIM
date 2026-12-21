@@ -163,14 +163,20 @@ def process_telegram_raw_and_normalized_items(
 
         normalized_sponsors_rows.append(norm_row)
 
+    from ingestion_stats import evaluate_sponsor_extraction_quality
+
+    quality = evaluate_sponsor_extraction_quality(normalized_sponsors_rows)
     stats = {
         "raw_returned": raw_returned,
+        "parsed_items": inside_window + outside_window,
+        "invalid_dates": sum(1 for item in raw_items if parse_timestamp(item.get("date")) is None),
         "raw_new": telegram_raw_new,
         "raw_duplicates": telegram_raw_duplicates,
         "inside_window": inside_window,
         "outside_window": outside_window,
         "valid_normalized": len(normalized_sponsors_rows),
         "skipped": skipped_count,
+        **quality,
     }
 
     return raw_rows_to_stage, normalized_sponsors_rows, stats
@@ -222,6 +228,10 @@ def run_telegram_pipeline(
         "apify_task_id": TELEGRAM_TASK_ID,
         "apify_run_id": run_id,
         "apify_dataset_id": dataset_id,
+        "apify_actor_id": run_meta.get("apify_actor_id"),
+        "apify_status": run_meta.get("apify_status"),
+        "usage_usd": run_meta.get("usage_usd"),
+        "duration_s": run_meta.get("duration_s"),
     }
 
     return raw_rows, norm_rows, stats, apify_metadata

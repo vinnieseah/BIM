@@ -3,15 +3,17 @@ import time
 import json
 import hashlib
 import asyncio
+from pathlib import Path
 from typing import Dict, Any, Optional
-from fastapi import FastAPI, Request, HTTPException, BackgroundTasks
+from fastapi import FastAPI, Request, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse, FileResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from bigquery_client import BigQueryDataService
+from monitoring_service import fetch_monitor_overview, fetch_pipeline_logs
 
-BUILD_VERSION = "2.14.9"
-BUILD_TIMESTAMP = "2026-08-25T12:15:00+08:00"
+BUILD_VERSION = "2.31.0"
+BUILD_TIMESTAMP = "2026-11-18T18:00:00+08:00"
 
 app = FastAPI(title="BIM Business Intelligence Dashboard API")
 
@@ -25,20 +27,41 @@ app.add_middleware(
 
 bq_service = BigQueryDataService()
 
+@app.on_event("startup")
+async def startup_warmup():
+    asyncio.create_task(asyncio.to_thread(bq_service.get_dictionary_entries))
+
 @app.middleware("http")
 async def add_no_cache_headers(request: Request, call_next):
     response = await call_next(request)
-    # Always prevent stale caching of HTML pages, API responses, and static files
+    # Force browsers and reverse proxies not to cache stale data across deployments
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     response.headers["Pragma"] = "no-cache"
     response.headers["Expires"] = "0"
+    response.headers["X-Content-Type-Options"] = "nosniff"
     return response
 
 
 # No unsafe in-memory caching: all requests read directly from BigQuery physical serving tables,
 # ensuring 100% multi-instance consistency across all Cloud Run instances.
 
-app.mount("/static", StaticFiles(directory="static"), name="static")
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def serve_favicon():
+    return FileResponse(os.path.join(STATIC_DIR, "favicon.ico"), media_type="image/x-icon")
+
+
+@app.get("/favicon.svg", include_in_schema=False)
+async def serve_favicon_svg():
+    return FileResponse(os.path.join(STATIC_DIR, "favicon.svg"), media_type="image/svg+xml")
+
+
+@app.get("/apple-touch-icon.png", include_in_schema=False)
+async def serve_apple_touch_icon():
+    return FileResponse(os.path.join(STATIC_DIR, "apple-touch-icon.png"), media_type="image/png")
 
 @app.get("/api/version")
 async def get_version():
@@ -62,15 +85,19 @@ async def get_health():
 @app.get("/", response_class=FileResponse)
 @app.get("/dashboard", response_class=FileResponse)
 async def serve_index():
-    return FileResponse("static/index.html")
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
 
 @app.get("/review", response_class=FileResponse)
 async def serve_review():
-    return FileResponse("static/review.html")
+    return FileResponse(os.path.join(STATIC_DIR, "review.html"))
 
 @app.get("/content", response_class=FileResponse)
 async def serve_content():
-    return FileResponse("static/content.html")
+    return FileResponse(os.path.join(STATIC_DIR, "content.html"))
+
+@app.get("/dictionary")
+async def serve_dictionary():
+    return RedirectResponse(url="/review?tab=dictionary", status_code=302)
 
 @app.get("/api/review/summary")
 async def get_review_summary():
@@ -127,6 +154,14 @@ async def search_sponsors(q: str = ""):
         print(f"Error in /api/review/sponsors/search: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.get("/api/dashboard/brand-search")
+async def dashboard_brand_search(q: str = ""):
+    try:
+        return await asyncio.to_thread(bq_service.search_sponsors, q)
+    except Exception as e:
+        print(f"Error in /api/dashboard/brand-search: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.post("/api/review/sponsors/check-duplicate")
 async def check_duplicate_sponsors(payload: Dict[str, Any]):
     name = payload.get("normalized_name", "")
@@ -136,13 +171,37 @@ async def check_duplicate_sponsors(payload: Dict[str, Any]):
         print(f"Error in /api/review/sponsors/check-duplicate: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+def _parse_optional_bool(val: Any) -> Optional[bool]:
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, str):
+        s = val.strip().lower()
+        if s in ("true", "yes", "1"):
+            return True
+        if s in ("false", "no", "0"):
+            return False
+    return None
+
 @app.post("/api/review/sponsors/create")
 async def create_new_sponsor(payload: Dict[str, Any]):
     print(f"[API_CREATE_SPONSOR] Received payload: {payload}")
-    name = payload.get("normalized_name") or payload.get("true_name")
+    name = payload.get("normalized_name") or payload.get("true_name") or payload.get("canonical_name")
     industry = payload.get("industry") or payload.get("primary_industry")
     aliases = payload.get("aliases")
     alias = payload.get("alias")
+    is_event = _parse_optional_bool(payload.get("is_event"))
+    confirm_distinct = bool(payload.get("confirm_distinct", False))
+    confirm_is_event = bool(payload.get("confirm_is_event", False))
+    parent_sponsor_id = payload.get("parent_sponsor_id") or payload.get("subsumed_under_id")
+    clear_parent = bool(payload.get("clear_parent", False))
+    entity_type = payload.get("entity_type")
+    legal_name = payload.get("legal_name")
+    sub_industry = payload.get("sub_industry")
+    verification_status = payload.get("verification_status")
+    supporting_evidence = payload.get("supporting_evidence")
+    parent_ids = payload.get("parent_ids")
+    parents = payload.get("parents")
+    run_auto_resolve = bool(payload.get("run_auto_resolve", False))
     if not name or not industry:
         raise HTTPException(status_code=400, detail="normalized_name and industry are required.")
     try:
@@ -151,11 +210,29 @@ async def create_new_sponsor(payload: Dict[str, Any]):
             normalized_name=name,
             industry=industry,
             aliases=aliases,
-            alias=alias
+            alias=alias,
+            is_event=is_event,
+            confirm_distinct=confirm_distinct,
+            confirm_is_event=confirm_is_event,
+            parent_sponsor_id=parent_sponsor_id,
+            clear_parent=clear_parent,
+            entity_type=entity_type,
+            legal_name=legal_name,
+            sub_industry=sub_industry,
+            verification_status=verification_status,
+            supporting_evidence=supporting_evidence,
+            parent_ids=parent_ids,
+            parents=parents,
+            run_auto_resolve=run_auto_resolve,
         )
         print(f"[API_CREATE_SPONSOR] Success response: {res}")
         bq_service.bump_data_version()
         return res
+    except ValueError as ve:
+        msg = str(ve)
+        if getattr(ve, "duplicates", None):
+            return JSONResponse(status_code=409, content={"detail": msg, "duplicates": ve.duplicates, "requires_confirmation": True})
+        raise HTTPException(status_code=400, detail=msg)
     except Exception as e:
         print(f"Error in /api/review/sponsors/create: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -164,7 +241,6 @@ async def create_new_sponsor(payload: Dict[str, Any]):
 async def delete_review_record(payload: Dict[str, Any]):
     record_id = payload.get("record_id")
     reason = payload.get("reason")
-    notes = payload.get("notes")
     reviewer = payload.get("reviewer", "Sponsor Reviewer")
     if not record_id or not reason:
         raise HTTPException(status_code=400, detail="record_id and reason are required.")
@@ -173,20 +249,32 @@ async def delete_review_record(payload: Dict[str, Any]):
             bq_service.delete_review_record,
             record_id=record_id,
             reason=reason,
-            notes=notes,
             reviewer=reviewer
         )
         return res
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         print(f"Error in /api/review/delete-record: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/review/save-resolution")
-async def save_resolved_sponsors(payload: Dict[str, Any], background_tasks: BackgroundTasks):
+async def save_resolved_sponsors(payload: Dict[str, Any]):
     t0 = time.perf_counter()
     timings = {"T0_received": t0}
 
     record_id = payload.get("record_id")
+    review_item_key = payload.get("review_item_key")
+    target_sponsor_name = payload.get("target_sponsor_name")
+    items_payload = payload.get("items") or []
+    raw_record_ids = payload.get("record_ids") or []
+    if isinstance(raw_record_ids, str):
+        raw_record_ids = [raw_record_ids]
+    target_record_ids = list(dict.fromkeys([
+        str(rid).strip() for rid in ([record_id] + list(raw_record_ids) + [it.get("record_id") for it in items_payload if isinstance(it, dict)]) if rid and str(rid).strip()
+    ]))
+    if not record_id and target_record_ids:
+        record_id = target_record_ids[0]
     sponsors_list = payload.get("sponsors_list") or payload.get("sponsors") or []
 
     # Support top-level normalized_sponsor & aliases
@@ -196,41 +284,52 @@ async def save_resolved_sponsors(payload: Dict[str, Any], background_tasks: Back
             "industry": payload.get("final_industry") or payload.get("industry") or "Unclassified",
             "aliases": payload.get("aliases") or [],
             "alias": payload.get("alias"),
-            "is_new": payload.get("create_new_sponsor", False)
+            "is_event": _parse_optional_bool(payload.get("is_event")),
+            "is_new": payload.get("create_new_sponsor", False),
+            "confirm_distinct": bool(payload.get("confirm_distinct", False)),
+            "confirm_is_event": bool(payload.get("confirm_is_event", False)),
+            "parent_sponsor_id": payload.get("parent_sponsor_id") or payload.get("subsumed_under_id"),
+            "clear_parent": bool(payload.get("clear_parent", False)),
         }]
     elif sponsors_list and len(sponsors_list) == 1 and payload.get("aliases") and not sponsors_list[0].get("aliases"):
         sponsors_list[0]["aliases"] = payload.get("aliases")
 
-    if not record_id or not sponsors_list:
-        raise HTTPException(status_code=400, detail="record_id and sponsors_list (or normalized_sponsor) are required.")
+    if not target_record_ids or not sponsors_list:
+        raise HTTPException(status_code=400, detail="record_id (or record_ids/items) and sponsors_list (or normalized_sponsor) are required.")
 
     t1 = time.perf_counter()
     timings["T1_payload_validated"] = t1
 
-    print(f"[API_SAVE_RESOLUTION] record_id={record_id}, normalized_sponsor={payload.get('normalized_sponsor') or sponsors_list[0].get('sponsor_name')}, aliases={payload.get('aliases') or sponsors_list[0].get('aliases')}, sponsors_list={sponsors_list}")
+    print(f"[API_SAVE_RESOLUTION] record_ids={target_record_ids}, review_item_key={review_item_key}, items={len(items_payload)}, normalized_sponsor={payload.get('normalized_sponsor') or sponsors_list[0].get('sponsor_name')}")
 
     try:
-        res = await asyncio.to_thread(
-            bq_service.save_resolved_sponsors_review,
-            record_id=record_id,
-            sponsors_list=sponsors_list,
-            add_alias=payload.get("add_alias", False) or bool(payload.get("aliases")),
-            raw_text=payload.get("raw_text"),
-            notes=payload.get("notes"),
-            reviewer=payload.get("reviewer", "Sponsor Reviewer"),
-            timing_collector=timings
-        )
+        if len(items_payload) > 0 or len(target_record_ids) > 1:
+            res = await asyncio.to_thread(
+                bq_service.save_grouped_sponsors_review,
+                record_ids=target_record_ids,
+                sponsors_list=sponsors_list,
+                add_alias=payload.get("add_alias", False) or bool(payload.get("aliases")),
+                raw_text=payload.get("raw_text"),
+                reviewer=payload.get("reviewer", "Sponsor Reviewer"),
+                timing_collector=timings,
+                items=items_payload or None,
+            )
+        else:
+            res = await asyncio.to_thread(
+                bq_service.save_resolved_sponsors_review,
+                record_id=target_record_ids[0],
+                sponsors_list=sponsors_list,
+                add_alias=payload.get("add_alias", False) or bool(payload.get("aliases")),
+                raw_text=payload.get("raw_text"),
+                reviewer=payload.get("reviewer", "Sponsor Reviewer"),
+                timing_collector=timings,
+                review_item_key=review_item_key,
+                target_sponsor_name=target_sponsor_name,
+            )
 
         t6 = timings.get("T6_serving_synced", time.perf_counter())
-
-        # Schedule non-blocking background refresh of daily analysis and package windows
-        background_tasks.add_task(bq_service.sync_downstream_aggregates, record_id)
-        t7 = time.perf_counter()
-        timings["T7_aggregates_scheduled"] = t7
-
         t8 = time.perf_counter()
         timings["T8_response_constructed"] = t8
-
         t9 = time.perf_counter()
         timings["T9_response_returned"] = t9
 
@@ -238,8 +337,7 @@ async def save_resolved_sponsors(payload: Dict[str, Any], background_tasks: Back
             "t0_t1_payload_ms": round((t1 - t0) * 1000, 2),
             "t1_t2_dictionary_ms": round((timings.get("T2_dict_completed", t1) - t1) * 1000, 2),
             "t2_t6_atomic_commit_ms": round((t6 - timings.get("T2_dict_completed", t1)) * 1000, 2),
-            "t6_t7_async_schedule_ms": round((t7 - t6) * 1000, 2),
-            "t7_t9_response_ms": round((t9 - t7) * 1000, 2),
+            "t7_t9_response_ms": round((t9 - t6) * 1000, 2),
             "total_backend_ms": round((t9 - t0) * 1000, 2)
         }
         res["timings"] = elapsed_dict
@@ -249,8 +347,13 @@ async def save_resolved_sponsors(payload: Dict[str, Any], background_tasks: Back
               f"status=SUCCESS")
 
         res["sync_status"] = "success"
-        res["message"] = "Review saved and dashboard serving tables synced successfully."
+        res["message"] = "Review saved successfully."
         return res
+    except ValueError as ve:
+        msg = str(ve)
+        if getattr(ve, "duplicates", None):
+            return JSONResponse(status_code=409, content={"detail": msg, "duplicates": ve.duplicates, "requires_confirmation": True})
+        raise HTTPException(status_code=400, detail=msg)
     except Exception as e:
         print(f"Error in /api/review/save-resolution for record {record_id}: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -262,8 +365,6 @@ async def apply_review_action(payload: Dict[str, Any]):
     if not record_id or not action:
         raise HTTPException(status_code=400, detail="record_id and action are required.")
     try:
-        old_state = await asyncio.to_thread(bq_service.get_record_state, record_id)
-
         res = await asyncio.to_thread(
             bq_service.apply_human_review_action,
             record_id=record_id,
@@ -272,26 +373,14 @@ async def apply_review_action(payload: Dict[str, Any]):
             correct_industry=payload.get("correct_industry"),
             aliases=payload.get("aliases"),
             parent_sponsor_id=payload.get("parent_sponsor_id"),
-            notes=payload.get("notes"),
             reviewer=payload.get("reviewer", "Sponsor Reviewer")
         )
-
-        new_state = await asyncio.to_thread(bq_service.get_record_state, record_id)
-
-        sync_ok = await asyncio.to_thread(
-            bq_service.sync_record_to_dashboard_content,
-            record_id,
-            old_state,
-            new_state
-        )
-
-        if sync_ok:
-            res["sync_status"] = "success"
-            res["message"] = "Review saved and dashboard serving tables synced successfully."
-        else:
-            res["sync_status"] = "pending"
-            res["message"] = "Review saved, dashboard sync pending."
+        bq_service.bump_data_version()
+        res["sync_status"] = "success"
+        res["message"] = "Review saved successfully."
         return res
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         print(f"Error in /api/review/action: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -303,11 +392,11 @@ async def get_filters():
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-def sanitize_filters(filters: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def sanitize_filters(filters: Optional[Dict[str, Any]] = None, default_dates: bool = True) -> Dict[str, Any]:
     if not isinstance(filters, dict):
         filters = {}
     f = dict(filters)
-    if not f.get("start_date") or not f.get("end_date"):
+    if default_dates and (not f.get("start_date") or not f.get("end_date")):
         f["start_date"] = "2026-07-27"
         f["end_date"] = "2026-08-23"
     if not f.get("publisher"):
@@ -318,6 +407,8 @@ def sanitize_filters(filters: Optional[Dict[str, Any]] = None) -> Dict[str, Any]
         f["platform"] = "All"
     if not f.get("display_format"):
         f["display_format"] = "All"
+    sv_raw = str(f.get("sponsor_view") or "individual").strip().lower()
+    f["sponsor_view"] = "parent_groups" if sv_raw in ("parent_groups", "parent", "groups") else "individual"
     return f
 
 @app.post("/api/dashboard/summary")
@@ -341,7 +432,7 @@ async def get_weekly_trend(filters: Optional[Dict[str, Any]] = None):
 @app.post("/api/dashboard/publishers")
 async def get_publishers(filters: Optional[Dict[str, Any]] = None):
     filters = sanitize_filters(filters)
-    selected_pub = filters.get("selected_publisher") or "The Straits Times"
+    selected_pub = filters.get("selected_publisher") or "AsiaOne"
     try:
         return await asyncio.to_thread(bq_service.get_publisher_analysis, filters, selected_pub)
     except Exception as e:
@@ -351,7 +442,7 @@ async def get_publishers(filters: Optional[Dict[str, Any]] = None):
 @app.post("/api/dashboard/industries")
 async def get_industries(filters: Optional[Dict[str, Any]] = None):
     filters = sanitize_filters(filters)
-    selected_ind = filters.get("selected_industry") or "BFI (Banking, Finance & Insurance)"
+    selected_ind = filters.get("selected_industry") or "Financial Services (Banking, Insurance, FinTech)"
     try:
         return await asyncio.to_thread(bq_service.get_industry_analysis, filters, selected_ind)
     except Exception as e:
@@ -361,13 +452,26 @@ async def get_industries(filters: Optional[Dict[str, Any]] = None):
 @app.post("/api/dashboard/company-spotlight")
 async def get_company_spotlight(payload: Optional[Dict[str, Any]] = None):
     payload = payload or {}
-    filters = sanitize_filters(payload.get("filters"))
+    raw_filters = payload.get("filters")
+    has_explicit_dates = bool(isinstance(raw_filters, dict) and (raw_filters.get("start_date") or raw_filters.get("end_date")))
+    filters = sanitize_filters(raw_filters, default_dates=has_explicit_dates)
     company_name = payload.get("company_name", "DBS")
     source_context = payload.get("source_context", "")
+    sponsor_id = payload.get("sponsor_id")
     try:
-        return await asyncio.to_thread(bq_service.get_company_spotlight, filters, company_name, source_context)
+        return await asyncio.to_thread(bq_service.get_company_spotlight, filters, company_name, source_context, sponsor_id)
     except Exception as e:
         print(f"Error in /api/dashboard/company-spotlight: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/dashboard/telegram-engagement")
+async def get_telegram_engagement(filters: Optional[Dict[str, Any]] = None):
+    has_explicit_dates = bool(isinstance(filters, dict) and (filters.get("start_date") or filters.get("end_date")))
+    filters = sanitize_filters(filters, default_dates=has_explicit_dates)
+    try:
+        return await asyncio.to_thread(bq_service.get_telegram_engagement_summary, filters)
+    except Exception as e:
+        print(f"Error in /api/dashboard/telegram-engagement: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/dashboard/cross-market")
@@ -399,6 +503,320 @@ async def get_content(payload: Optional[Dict[str, Any]] = None):
     except Exception as e:
         print(f"Error in /api/dashboard/content: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/pipeline-monitor", response_class=FileResponse)
+@app.get("/monitor", response_class=FileResponse)
+async def serve_pipeline_monitor():
+    return FileResponse(os.path.join(STATIC_DIR, "pipeline_monitor.html"), media_type="text/html")
+
+
+@app.get("/api/monitor/overview")
+async def get_pipeline_monitor_overview(
+    days: int = Query(default=60, ge=7, le=180),
+    include_backfill: bool = Query(default=True),
+    run_id: Optional[str] = Query(default=None, max_length=120),
+):
+    try:
+        if run_id:
+            payload = await asyncio.to_thread(fetch_monitor_overview, bq_service, days, include_backfill, run_id)
+        else:
+            payload = await asyncio.to_thread(fetch_monitor_overview, bq_service, days, include_backfill)
+        return JSONResponse(content=payload)
+    except Exception as e:
+        print(f"Error in /api/monitor/overview: {e}")
+        raise HTTPException(status_code=500, detail="Failed to load pipeline monitor overview.")
+
+
+@app.get("/api/monitor/logs")
+async def get_pipeline_monitor_logs(
+    run_id: Optional[str] = Query(default=None, max_length=120),
+    stage: Optional[str] = Query(default="all", max_length=64),
+    severity: Optional[str] = Query(default="ALL", max_length=24),
+    workflow_execution_id: Optional[str] = Query(default=None, max_length=120),
+    started_at: Optional[str] = Query(default=None, max_length=64),
+    completed_at: Optional[str] = Query(default=None, max_length=64),
+    limit: int = Query(default=80, ge=10, le=200),
+):
+    try:
+        payload = await asyncio.to_thread(
+            fetch_pipeline_logs,
+            run_id=run_id,
+            stage=stage,
+            severity=severity or "ALL",
+            workflow_execution_id=workflow_execution_id,
+            started_at=started_at,
+            completed_at=completed_at,
+            limit=limit,
+        )
+        return JSONResponse(content=payload)
+    except Exception as e:
+        print(f"Error in /api/monitor/logs: {e}")
+        raise HTTPException(status_code=500, detail="Failed to load pipeline monitor logs.")
+
+
+@app.get("/api/monitor/linked-content")
+async def get_monitor_linked_content(
+    page: int = Query(default=1, ge=1, le=100),
+    limit: int = Query(default=12, ge=1, le=50),
+    publisher: str = Query(default="All", max_length=80),
+    origin: str = Query(default="all", max_length=32),
+    signal: str = Query(default="all", max_length=32),
+    q: str = Query(default="", max_length=120),
+):
+    try:
+        payload = await asyncio.to_thread(
+            bq_service.get_linked_content_list,
+            page=page,
+            limit=limit,
+            publisher=publisher,
+            origin=origin,
+            signal=signal,
+            search=q,
+        )
+        return JSONResponse(content=payload)
+    except Exception as e:
+        print(f"Error in /api/monitor/linked-content: {e}")
+        raise HTTPException(status_code=500, detail="Failed to load linked content relationships.")
+
+
+@app.get("/api/content/{record_id}/linked-content")
+async def get_record_linked_content(record_id: str):
+    try:
+        payload = await asyncio.to_thread(bq_service.get_record_linked_content, record_id)
+        return JSONResponse(content=payload)
+    except Exception as e:
+        print(f"Error in /api/content/{record_id}/linked-content: {e}")
+        raise HTTPException(status_code=500, detail="Failed to load linked content for record.")
+
+
+# ---------------------------------------------------------
+# Core Dictionary & Resolved Sponsors APIs
+# ---------------------------------------------------------
+
+@app.get("/api/dictionary")
+async def list_dictionary_entities(
+    search: str = "",
+    entity_type: str = "",
+    industry: str = "",
+    parent_status: str = "",
+    page: int = 1,
+    limit: int = 50,
+):
+    try:
+        return await asyncio.to_thread(
+            bq_service.list_dictionary_entities,
+            search=search,
+            entity_type=entity_type,
+            industry=industry,
+            parent_status=parent_status,
+            page=page,
+            limit=limit,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/dictionary/{sponsor_id}")
+async def get_dictionary_entity(sponsor_id: str):
+    try:
+        return await asyncio.to_thread(bq_service.get_dictionary_entity, sponsor_id)
+    except ValueError as ve:
+        raise HTTPException(status_code=404, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/dictionary")
+async def create_dictionary_entity(payload: Dict[str, Any]):
+    name = payload.get("true_name") or payload.get("canonical_name") or payload.get("normalized_name")
+    industry = payload.get("primary_industry") or payload.get("industry") or "Unclassified"
+    if not name or not str(name).strip():
+        raise HTTPException(status_code=400, detail="Canonical sponsor name (true_name) is required.")
+    try:
+        res = await asyncio.to_thread(
+            bq_service.create_new_sponsor,
+            normalized_name=str(name).strip(),
+            industry=str(industry).strip(),
+            aliases=payload.get("aliases"),
+            alias=payload.get("alias"),
+            is_event=_parse_optional_bool(payload.get("is_event")),
+            confirm_distinct=bool(payload.get("confirm_distinct", False)),
+            confirm_is_event=bool(payload.get("confirm_is_event", False)),
+            parent_sponsor_id=payload.get("parent_sponsor_id") or payload.get("subsumed_under_id"),
+            clear_parent=bool(payload.get("clear_parent", False)),
+            entity_type=payload.get("entity_type"),
+            legal_name=payload.get("legal_name"),
+            sub_industry=payload.get("sub_industry"),
+            verification_status=payload.get("verification_status"),
+            supporting_evidence=payload.get("supporting_evidence"),
+            parent_ids=payload.get("parent_ids"),
+            parents=payload.get("parents"),
+            run_auto_resolve=bool(payload.get("run_auto_resolve", True)),
+        )
+        return res
+    except ValueError as ve:
+        msg = str(ve)
+        if getattr(ve, "duplicates", None):
+            return JSONResponse(status_code=409, content={"detail": msg, "duplicates": ve.duplicates, "requires_confirmation": True})
+        raise HTTPException(status_code=400, detail=msg)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.put("/api/dictionary/{sponsor_id}")
+async def update_dictionary_entity(sponsor_id: str, payload: Dict[str, Any]):
+    try:
+        if "is_event" in payload:
+            payload = dict(payload)
+            payload["is_event"] = _parse_optional_bool(payload.get("is_event"))
+        propagate = bool(payload.get("propagate_metadata", True))
+        run_auto = bool(payload.get("run_auto_resolve", True))
+        actor = str(payload.get("actor") or "dictionary_user")
+        return await asyncio.to_thread(
+            bq_service.update_dictionary_entity,
+            sponsor_id=sponsor_id,
+            data=payload,
+            propagate_metadata=propagate,
+            run_auto_resolve=run_auto,
+            actor=actor,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.delete("/api/dictionary/{sponsor_id}")
+async def delete_dictionary_entity(
+    sponsor_id: str,
+    mode: str = "unresolve",
+    replacement_sponsor_id: Optional[str] = None,
+):
+    try:
+        return await asyncio.to_thread(
+            bq_service.delete_dictionary_entity,
+            sponsor_id=sponsor_id,
+            mode=mode,
+            replacement_sponsor_id=replacement_sponsor_id,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/dictionary/{sponsor_id}/parents")
+async def modify_dictionary_parents(sponsor_id: str, payload: Dict[str, Any]):
+    try:
+        if "parents" in payload or "parent_ids" in payload:
+            parents_res = await asyncio.to_thread(
+                bq_service.set_entity_parents,
+                child_sponsor_id=sponsor_id,
+                parent_ids=payload.get("parent_ids"),
+                parents=payload.get("parents"),
+            )
+            return {"status": "success", "sponsor_id": sponsor_id, "parents": parents_res, "parent_ids": [p["sponsor_id"] for p in parents_res]}
+        parent_id = payload.get("parent_sponsor_id") or payload.get("parent_id")
+        if not parent_id:
+            raise ValueError("parent_sponsor_id (or parents / parent_ids array) is required.")
+        parents_res = await asyncio.to_thread(
+            bq_service.add_entity_parent,
+            child_sponsor_id=sponsor_id,
+            parent_sponsor_id=str(parent_id).strip(),
+            relationship_type=payload.get("relationship_type"),
+            verification_status=payload.get("verification_status") or "VERIFIED",
+            supporting_evidence=payload.get("supporting_evidence") or "",
+        )
+        return {"status": "success", "sponsor_id": sponsor_id, "parents": parents_res, "parent_ids": [p["sponsor_id"] for p in parents_res]}
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.delete("/api/dictionary/{sponsor_id}/parents/{parent_id}")
+async def remove_dictionary_parent(sponsor_id: str, parent_id: str):
+    try:
+        parents_res = await asyncio.to_thread(
+            bq_service.remove_entity_parent,
+            child_sponsor_id=sponsor_id,
+            parent_sponsor_id=parent_id,
+        )
+        return {"status": "success", "sponsor_id": sponsor_id, "parents": parents_res, "parent_ids": [p["sponsor_id"] for p in parents_res]}
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/dictionary/merge")
+async def merge_dictionary_entities(payload: Dict[str, Any]):
+    source_ids = payload.get("source_ids") or []
+    target_id = payload.get("target_id") or ""
+    try:
+        return await asyncio.to_thread(
+            bq_service.merge_dictionary_entities,
+            source_ids=list(source_ids),
+            target_id=str(target_id).strip(),
+            propagate_metadata=bool(payload.get("propagate_metadata", True)),
+            run_auto_resolve=bool(payload.get("run_auto_resolve", True)),
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/dictionary/auto-resolve")
+async def trigger_auto_resolve(payload: Optional[Dict[str, Any]] = None):
+    data = payload or {}
+    try:
+        return await asyncio.to_thread(
+            bq_service.auto_resolve_matching_records,
+            target_sponsor_ids=data.get("target_sponsor_ids"),
+            dry_run=bool(data.get("dry_run", False)),
+            actor=str(data.get("actor") or "manual_sweep"),
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/review/resolved")
+async def list_resolved_sponsors(
+    search: str = "",
+    sponsor_id: str = "",
+    industry: str = "",
+    page: int = 1,
+    limit: int = 50,
+):
+    try:
+        return await asyncio.to_thread(
+            bq_service.list_resolved_content,
+            search=search,
+            sponsor_id=sponsor_id,
+            industry=industry,
+            page=page,
+            limit=limit,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/review/reset-resolution")
+async def reset_resolved_sponsors(payload: Dict[str, Any]):
+    try:
+        return await asyncio.to_thread(
+            bq_service.reset_sponsor_resolution,
+            record_ids=payload.get("record_ids"),
+            sponsor_id=payload.get("sponsor_id"),
+            reason=str(payload.get("reason") or "Reset for re-resolution"),
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 
 if __name__ == "__main__":
     import uvicorn

@@ -21,10 +21,16 @@ from __future__ import annotations
 
 import hashlib
 import html
+import ipaddress
 import re
+import socket
+import ssl
 import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 OUTPUT_COLUMNS = [
     "record_id",
@@ -468,6 +474,191 @@ def normalize_row(row: dict[str, Any], match_reason: str) -> dict[str, Any]:
         "media_urls": collect_media_urls(row),
         "scraped_at": to_utc_iso(row.get("processed_at")),
     }
+
+
+_TRACKING_PARAMS = ("utm_", "fbclid", "gclid", "mc_cid", "mc_eid", "ref")
+_SHORTLINK_DOMAINS = {
+    "bit.ly", "tinyurl.com", "t.co", "ow.ly", "goo.gl", "buff.ly",
+    "is.gd", "rb.gy", "cutt.ly", "shorturl.at", "mothership.sg", "str.sg",
+    "cna.asia", "bt.sg",
+}
+
+
+def canonicalize_article_url(raw_url: str) -> str:
+    """Normalize URL by stripping www., tracking params, and trailing slashes."""
+    u = str(raw_url or "").strip()
+    if not u:
+        return ""
+    try:
+        parsed = urllib.parse.urlsplit(u)
+    except Exception:
+        return ""
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return ""
+    host = parsed.netloc.lower()
+    if host.startswith("www."):
+        host = host[4:]
+    path = re.sub(r"/+$", "", parsed.path or "")
+    kept_q = [
+        (k, v)
+        for k, v in urllib.parse.parse_qsl(parsed.query, keep_blank_values=False)
+        if not any(k.lower().startswith(p) for p in _TRACKING_PARAMS)
+    ]
+    return urllib.parse.urlunsplit(("https", host, path, urllib.parse.urlencode(kept_q), ""))
+
+
+def extract_outbound_urls(text: str) -> list[str]:
+    """Extract outbound http(s) URLs and bare shortlinks from Telegram copy."""
+    raw = str(text or "")
+    found = re.findall(r"https?://[^\s<>\"'()]+", raw)
+    bare = re.findall(
+        r"(?<![/@\w])(?:bit\.ly|tinyurl\.com|str\.sg|cna\.asia|bt\.sg|t\.co)/[A-Za-z0-9_\-]+",
+        raw,
+    )
+    urls: list[str] = []
+    seen: set[str] = set()
+    for cand in found + [f"https://{b}" for b in bare]:
+        cleaned = cand.rstrip(".,;:!?)")
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            urls.append(cleaned)
+    return urls
+
+
+def _is_public_http_url(url: str) -> bool:
+    try:
+        p = urllib.parse.urlsplit(url)
+        if p.scheme.lower() not in ("http", "https"):
+            return False
+        host = (p.hostname or "").strip().lower()
+        if not host or host in ("localhost", "127.0.0.1", "::1") or host.endswith(".local"):
+            return False
+        try:
+            ip = ipaddress.ip_address(host)
+            return not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast)
+        except ValueError:
+            pass
+        for info in socket.getaddrinfo(host, None):
+            ip = ipaddress.ip_address(info[4][0])
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                return False
+        return True
+    except Exception:
+        return False
+
+
+class _SafePublicRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        abs_url = urllib.parse.urljoin(req.full_url, newurl)
+        if not _is_public_http_url(abs_url):
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, abs_url)
+
+
+def resolve_shortlink_url(url: str, timeout_s: float = 4.0, max_hops: int = 5) -> str:
+    """Safely resolves public CTA redirect URLs hop-by-hop (without scraping login-walled targets)."""
+    if not _is_public_http_url(url):
+        return url
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    if host not in _SHORTLINK_DOMAINS:
+        return url
+    try:
+        import certifi
+        ctx = ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        ctx = ssl.create_default_context()
+    no_redir = type("_NoRedir", (urllib.request.HTTPRedirectHandler,), {"redirect_request": lambda *a, **k: None})()
+    opener = urllib.request.build_opener(no_redir, urllib.request.HTTPSHandler(context=ctx))
+    cur = url
+    for _ in range(max_hops):
+        if not _is_public_http_url(cur):
+            break
+        moved = False
+        for method in ("HEAD", "GET"):
+            req = urllib.request.Request(cur, method=method, headers={"User-Agent": "curl/8.0"})
+            try:
+                with opener.open(req, timeout=timeout_s) as resp:
+                    if 300 <= getattr(resp, "status", 200) < 400 and resp.headers.get("Location"):
+                        nxt = urllib.parse.urljoin(cur, resp.headers["Location"])
+                        if _is_public_http_url(nxt):
+                            cur = nxt
+                            moved = True
+                    break
+            except urllib.error.HTTPError as e:
+                loc = e.headers.get("Location") if e.headers else None
+                if e.code in (301, 302, 303, 307, 308) and loc:
+                    nxt = urllib.parse.urljoin(cur, loc)
+                    if _is_public_http_url(nxt):
+                        cur = nxt
+                        moved = True
+                    break
+                if e.code == 405 and method == "HEAD":
+                    continue
+                return cur
+            except Exception:
+                return cur
+        if not moved:
+            break
+    return cur
+
+
+def enrich_telegram_sponsors_from_cta_articles(
+    telegram_rows: list[dict[str, Any]],
+    reference_rows: list[dict[str, Any]],
+    resolve_url_fn: Callable[[str], str] | None = None,
+    extra_url_sponsors: dict[str, list[str]] | None = None,
+) -> int:
+    """
+    When a sponsored Telegram post has empty `sponsors_raw` and contains a CTA link
+    whose resolved destination matches a known website article or Huginn social-linked
+    article with explicit sponsor attribution, inherit those canonical sponsor labels cleanly.
+    """
+    if not telegram_rows or (not reference_rows and not extra_url_sponsors):
+        return 0
+
+    article_sponsor_map: dict[str, list[str]] = {}
+    for ref in (reference_rows or []):
+        if not isinstance(ref, dict):
+            continue
+        sp = [str(x).strip() for x in (ref.get("sponsors_raw") or []) if x and str(x).strip()]
+        if not sp:
+            continue
+        c_url = canonicalize_article_url(str(ref.get("content_url") or ""))
+        if c_url:
+            article_sponsor_map[c_url] = sp
+
+    for raw_u, sp_list in (extra_url_sponsors or {}).items():
+        sp = [str(x).strip() for x in (sp_list or []) if x and str(x).strip()]
+        if not sp:
+            continue
+        c_url = canonicalize_article_url(str(raw_u or ""))
+        if c_url and c_url not in article_sponsor_map:
+            article_sponsor_map[c_url] = sp
+
+    if not article_sponsor_map:
+        return 0
+
+    resolver = resolve_url_fn or resolve_shortlink_url
+    cache: dict[str, str] = {}
+    enriched_count = 0
+
+    for row in telegram_rows:
+        if row.get("sponsors_raw"):
+            continue
+        urls = extract_outbound_urls(str(row.get("content_text") or ""))
+        for raw_u in urls[:3]:
+            resolved = cache.get(raw_u)
+            if resolved is None:
+                resolved = resolver(raw_u)
+                cache[raw_u] = resolved
+            c_target = canonicalize_article_url(resolved)
+            matched = article_sponsor_map.get(c_target)
+            if matched:
+                row["sponsors_raw"] = list(matched)
+                enriched_count += 1
+                break
+
+    return enriched_count
 
 
 def validate_normalized_row(row: dict[str, Any]) -> None:

@@ -1,0 +1,412 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BIM</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2.31.0">
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png?v=2.31.0">
+  <link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png?v=2.31.0">
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=2.31.0">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v=2.31.0">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css?v=2.31.0">
+  <link rel="stylesheet" href="/static/monitor.css?v=2.31.0">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body>
+  <header class="top-header">
+    <div class="header-inner header-flex">
+      <div class="header-title-row" style="margin-bottom:0;">
+        <span class="brand-bim">BIM</span>
+        <h1 class="header-title">Pipeline Monitor</h1>
+      </div>
+      <nav class="header-nav">
+        <a href="/" class="nav-link">Dashboard</a>
+        <span class="nav-divider">|</span>
+        <a href="/review" class="nav-link nav-review">
+          Review <span class="review-badge" id="pm-nav-review-badge">0</span>
+        </a>
+        <span class="nav-divider">|</span>
+        <a href="/pipeline-monitor" class="nav-link active">Pipeline Monitor</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="dashboard-container pm-page">
+    <!-- STATUS HEADER -->
+    <section class="pm-status-bar">
+      <div class="pm-status-left">
+        <div class="pm-title-line">
+          <h2>Pipeline Monitor</h2>
+          <span class="pm-health-inline" id="ov-health-inline">
+            <span class="pm-health-dot"></span>
+            <span id="ov-health-label">Checking...</span>
+          </span>
+        </div>
+        <div class="pm-status-meta" id="ov-latest-line">Loading execution status...</div>
+      </div>
+
+      <div class="pm-toolbar">
+        <select id="pm-run-select" class="pm-select pm-select-run" aria-label="Select pipeline execution">
+          <option value="">Latest run</option>
+        </select>
+        <button id="pm-refresh-btn" class="pm-btn pm-btn-primary" type="button">
+          <i data-lucide="refresh-cw" style="width:15px;height:15px;"></i>
+          <span>Refresh</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- COMPACT ACTIVE ISSUES (GRAPH VIEW ONLY) -->
+    <section id="pm-issues-bar" class="pm-issues-strip" style="display:none;"></section>
+
+    <!-- THREE TABS: GRAPH / RUN GRID / COSTS -->
+    <nav class="pm-tabs-bar" aria-label="Pipeline Monitor views">
+      <div class="pm-tabs-list" role="tablist">
+        <button type="button" class="pm-tab-btn active" role="tab" aria-selected="true" data-tab="graph" id="tab-btn-graph">
+          <i data-lucide="workflow" style="width:16px;height:16px;"></i>
+          <span>Graph</span>
+        </button>
+        <button type="button" class="pm-tab-btn" role="tab" aria-selected="false" data-tab="grid" id="tab-btn-grid">
+          <i data-lucide="grid-3x3" style="width:16px;height:16px;"></i>
+          <span>Run Grid</span>
+        </button>
+        <button type="button" class="pm-tab-btn" role="tab" aria-selected="false" data-tab="costs" id="tab-btn-costs">
+          <i data-lucide="receipt" style="width:16px;height:16px;"></i>
+          <span>Costs</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- TAB 1: GRAPH VIEW (DEFAULT) -->
+    <section id="pm-panel-graph" class="pm-tab-panel active">
+      <div class="pm-workspace-grid" id="pm-graph-workspace">
+        <div style="min-width:0;">
+          <div class="pm-card" style="overflow:hidden;">
+            <div class="pm-card-head">
+              <div>
+                <h3 class="pm-card-title">Pipeline Dependency Graph</h3>
+                <p class="pm-card-subtitle" id="pm-graph-run-label">Select a node to inspect telemetry · Drag canvas to pan</p>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="pm-btn pm-btn-sm" id="pm-toggle-dag-sources">
+                  <i data-lucide="network" style="width:14px;height:14px;"></i>
+                  <span>Expand Sources</span>
+                </button>
+                <button type="button" class="pm-btn pm-btn-sm" id="pm-toggle-sources-drawer">
+                  <i data-lucide="table" style="width:14px;height:14px;"></i>
+                  <span>Source Table</span>
+                </button>
+                <button type="button" class="pm-btn pm-btn-sm" id="pm-show-inspector-btn" style="display:none;">
+                  <i data-lucide="panel-right-open" style="width:14px;height:14px;"></i>
+                  <span>Show Inspector</span>
+                </button>
+              </div>
+            </div>
+
+            <div id="pm-graph-canvas"></div>
+
+            <div class="pm-legend-row">
+              <div class="pm-legend-items">
+                <span class="pm-legend-item"><span class="pm-legend-dot" style="background:var(--pm-pass-dot);"></span>Success</span>
+                <span class="pm-legend-item"><span class="pm-legend-dot" style="background:var(--pm-warn-dot);"></span>Warning</span>
+                <span class="pm-legend-item"><span class="pm-legend-dot" style="background:var(--pm-fail-dot);"></span>Failed</span>
+                <span class="pm-legend-item"><span class="pm-legend-dot" style="background:var(--pm-running-dot);"></span>Running</span>
+                <span class="pm-legend-item"><span class="pm-legend-dot" style="background:#98A2B3;"></span>Not Required / Skipped</span>
+                <span class="pm-legend-item"><span class="pm-legend-dot" style="background:#FFFFFF;border:1.5px solid #98A2B3;"></span>Unknown / Not Run</span>
+                <span class="pm-legend-item" style="margin-left:6px;"><span style="display:inline-block;width:18px;border-top:2px solid #98A2B3;"></span>Execution flow</span>
+                <span class="pm-legend-item"><span style="display:inline-block;width:18px;border-top:2px dashed #667085;"></span>BQ data dependency</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- ON-DEMAND 11-SOURCE BREAKDOWN DRAWER -->
+          <div class="pm-card pm-drawer-panel" id="pm-sources-drawer" style="display:none;">
+            <div class="pm-card-head">
+              <div>
+                <h3 class="pm-card-title">Source Scrapers Breakdown</h3>
+                <p class="pm-card-subtitle">Abnormal sources surfaced first · Healthy sources follow with AsiaOne first</p>
+              </div>
+              <button type="button" class="pm-btn pm-btn-sm pm-btn-ghost" id="pm-close-sources-drawer">Close</button>
+            </div>
+            <div class="pm-card-body" style="padding:0;">
+              <div class="pm-table-wrap">
+                <table class="pm-data-table">
+                  <thead id="pm-sources-thead"></thead>
+                  <tbody id="pm-sources-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- CONCISE STAGE INSPECTOR & SIDEBAR HUGINN / LINKED CONTENT -->
+        <aside class="pm-card pm-inspector" id="pm-stage-inspector" aria-label="Stage Inspector">
+          <div class="pm-card-head pm-inspector-head">
+            <div class="pm-insp-head-top">
+              <h3 class="pm-card-title" id="insp-title">Stage Details</h3>
+              <button type="button" class="pm-btn pm-btn-xs pm-btn-ghost pm-insp-close" id="pm-hide-inspector-btn" title="Hide inspector">
+                <i data-lucide="x" style="width:15px;height:15px;"></i>
+              </button>
+            </div>
+            <div class="pm-insp-head-meta">
+              <span id="insp-status-badge"></span>
+              <span class="pm-insp-meta-sep" aria-hidden="true">·</span>
+              <span class="pm-card-subtitle" id="insp-scope">--</span>
+            </div>
+          </div>
+          <div id="insp-body"></div>
+          <div id="pm-sidebar-huginn" class="pm-sidebar-huginn"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- TAB 2: RUN GRID -->
+    <section id="pm-panel-grid" class="pm-tab-panel">
+      <div class="pm-grid-toolbar">
+        <div class="pm-toolbar">
+          <div class="pm-seg-group" role="group" aria-label="Workflow filter">
+            <button type="button" class="pm-seg-btn active" data-wf="ingestion">Weekly Ingestion</button>
+            <button type="button" class="pm-seg-btn" data-wf="classifier">Classifier</button>
+            <button type="button" class="pm-seg-btn" data-wf="all">All</button>
+          </div>
+          <select id="pm-days" class="pm-select" aria-label="Lookback window">
+            <option value="14">14 Days</option>
+            <option value="30">30 Days</option>
+            <option value="60" selected>60 Days</option>
+            <option value="90">90 Days</option>
+          </select>
+          <label class="pm-toggle-chip" id="pm-backfill-wrap">
+            <input type="checkbox" id="pm-include-backfill" checked>
+            <span>Include Backfills</span>
+          </label>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+          <div class="pm-legend-items" style="font-size:12px;color:#667085;">
+            <span class="pm-legend-item"><span class="pm-grid-tile pm-tile-PASS" style="width:12px;height:12px;cursor:default;"></span>Success</span>
+            <span class="pm-legend-item"><span class="pm-grid-tile pm-tile-WARN" style="width:12px;height:12px;cursor:default;"></span>Warning</span>
+            <span class="pm-legend-item"><span class="pm-grid-tile pm-tile-FAIL" style="width:12px;height:12px;cursor:default;"></span>Failed</span>
+            <span class="pm-legend-item"><span class="pm-grid-tile pm-tile-RUNNING" style="width:12px;height:12px;cursor:default;"></span>Running</span>
+            <span class="pm-legend-item"><span class="pm-grid-tile pm-tile-SKIPPED" style="width:12px;height:12px;cursor:default;"></span>Skipped</span>
+            <span class="pm-legend-item"><span class="pm-grid-tile pm-tile-UNKNOWN" style="width:12px;height:12px;cursor:default;"></span>Unknown</span>
+          </div>
+          <button type="button" class="pm-btn pm-btn-sm" id="pm-grid-show-inspector" style="display:none;">
+            <i data-lucide="panel-right-open" style="width:14px;height:14px;"></i>
+            <span>Show Details</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="pm-grid-layout" id="pm-grid-layout">
+        <div class="pm-card" style="min-width:0;">
+          <div class="pm-card-head">
+            <div>
+              <h3 class="pm-card-title" id="pm-grid-heading">Weekly Ingestion Executions</h3>
+              <p class="pm-card-subtitle">Stages × executions (newest left, SGT). Hover column headers for durations and data windows.</p>
+            </div>
+          </div>
+          <div class="pm-card-body" style="padding:16px 18px;">
+            <div id="pm-run-grid-matrix"></div>
+          </div>
+        </div>
+
+        <aside class="pm-card pm-inspector" id="pm-grid-inspector" aria-label="Execution Inspector">
+          <div class="pm-card-head pm-inspector-head">
+            <div class="pm-insp-head-top">
+              <h3 class="pm-card-title" id="grid-insp-title">Execution Details</h3>
+              <button type="button" class="pm-btn pm-btn-xs pm-btn-ghost pm-insp-close" id="pm-grid-hide-inspector" title="Collapse details">
+                <i data-lucide="x" style="width:15px;height:15px;"></i>
+              </button>
+            </div>
+            <div class="pm-insp-head-meta">
+              <span id="grid-insp-badge"></span>
+              <span class="pm-insp-meta-sep" aria-hidden="true">·</span>
+              <span class="pm-card-subtitle" id="grid-insp-sub">Select a run or tile</span>
+            </div>
+          </div>
+          <div id="grid-insp-body"></div>
+          <div class="pm-inspector-section" id="grid-logs-section">
+            <div id="pm-grid-logs"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- TAB 3: COSTS (ACTUAL APIFY EXPENDITURE) -->
+    <section id="pm-panel-costs" class="pm-tab-panel">
+      <div class="pm-grid-toolbar" style="margin-bottom:16px;">
+        <div class="pm-toolbar">
+          <select id="pm-costs-days" class="pm-select" aria-label="Cost lookback window">
+            <option value="30">Last 30 Days</option>
+            <option value="60" selected>Last 60 Days</option>
+            <option value="90">Last 90 Days</option>
+          </select>
+        </div>
+        <span class="pm-costs-scope">Actual Apify scraper spend alongside estimated Vertex AI Gemini and consolidated BigQuery scan costs</span>
+      </div>
+
+      <div class="pm-costs-summary" id="pm-costs-summary">
+        <div class="pm-cost-card">
+          <div class="pm-cost-card-label">Actual Apify Spend (Period)</div>
+          <div class="pm-cost-value" id="cost-win-apify">--</div>
+          <div class="pm-cost-sub" id="cost-win-apify-sub">--</div>
+        </div>
+        <div class="pm-cost-card">
+          <div class="pm-cost-card-label">Month-to-Date Apify</div>
+          <div class="pm-cost-value" id="cost-mtd-apify">--</div>
+          <div class="pm-cost-sub" id="cost-mtd-apify-sub">--</div>
+        </div>
+        <div class="pm-cost-card">
+          <div class="pm-cost-card-label">Vertex AI Gemini (Est.)</div>
+          <div class="pm-cost-value" id="cost-win-gemini">--</div>
+          <div class="pm-cost-sub" id="cost-win-gemini-sub">--</div>
+        </div>
+        <div class="pm-cost-card">
+          <div class="pm-cost-card-label">BigQuery Scans (Est.)</div>
+          <div class="pm-cost-value" id="cost-win-bq">--</div>
+          <div class="pm-cost-sub" id="cost-win-bq-sub">--</div>
+        </div>
+      </div>
+
+      <div class="pm-card" style="margin-bottom:18px;">
+        <div class="pm-card-head">
+          <div>
+            <h3 class="pm-card-title">Attributable Pipeline Cost Summary</h3>
+            <p class="pm-card-subtitle">Known pipeline expenditure with execution telemetry coverage</p>
+          </div>
+          <details class="pm-meta-disclosure" id="pm-costs-assumptions" style="margin-top:0;">
+            <summary>Pricing Assumptions</summary>
+            <div class="pm-costs-notes-body" id="pm-costs-notes-body" style="padding:8px 0 0;font-size:12px;color:#475467;max-width:520px;line-height:1.45;"></div>
+          </details>
+        </div>
+        <div class="pm-card-body" style="padding:0;">
+          <div class="pm-table-wrap">
+            <table class="pm-data-table">
+              <thead>
+                <tr>
+                  <th>Service</th>
+                  <th>Basis</th>
+                  <th>Selected Run (USD)</th>
+                  <th>Period Total (USD)</th>
+                  <th>MTD (USD)</th>
+                  <th>Coverage &amp; Scope</th>
+                </tr>
+              </thead>
+              <tbody id="pm-service-cost-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="pm-costs-charts-grid">
+        <div class="pm-card">
+          <div class="pm-card-head">
+            <div>
+              <h3 class="pm-card-title">Weekly Expenditure Trend</h3>
+              <p class="pm-card-subtitle">Actual recorded USD per execution week</p>
+            </div>
+          </div>
+          <div class="pm-card-body">
+            <div class="pm-chart-container">
+              <canvas id="chart-cost-trend"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <div class="pm-card">
+          <div class="pm-card-head">
+            <div>
+              <h3 class="pm-card-title">Expenditure by Source</h3>
+              <p class="pm-card-subtitle">Period spend sorted descending (USD)</p>
+            </div>
+          </div>
+          <div class="pm-card-body">
+            <div class="pm-chart-container">
+              <canvas id="chart-cost-sources"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="pm-card">
+        <details id="costs-breakdown-details" open>
+          <summary style="list-style:none;cursor:pointer;padding:15px 20px;border-bottom:1px solid #F2F4F7;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+            <div>
+              <h3 class="pm-card-title" style="margin:0;">Apify Cost Breakdown</h3>
+            </div>
+            <div class="pm-seg-group" role="group" aria-label="Breakdown mode" onclick="event.stopPropagation();">
+              <button type="button" class="pm-seg-btn active" data-cost-view="sources">By Source</button>
+              <button type="button" class="pm-seg-btn" data-cost-view="runs">By Execution</button>
+            </div>
+          </summary>
+          <div class="pm-card-body" style="padding:0;">
+            <div class="pm-table-wrap" id="pm-cost-sources-wrap">
+              <table class="pm-data-table">
+                <thead>
+                  <tr>
+                    <th>Source</th>
+                    <th>Type</th>
+                    <th>Period Total (USD)</th>
+                    <th>Latest Run (USD)</th>
+                  </tr>
+                </thead>
+                <tbody id="pm-cost-sources-tbody"></tbody>
+              </table>
+            </div>
+            <div class="pm-table-wrap" id="pm-cost-runs-wrap" style="display:none;">
+              <table class="pm-data-table">
+                <thead>
+                  <tr>
+                    <th>Started (SGT)</th>
+                    <th>Trigger</th>
+                    <th>Sources Succeeded</th>
+                    <th>Duration</th>
+                    <th>Actual Apify Spend</th>
+                  </tr>
+                </thead>
+                <tbody id="pm-cost-runs-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- WIDE EXECUTION LOGS DRAWER MODAL -->
+    <div id="pm-wide-log-modal" class="pm-wide-drawer-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="pm-wide-log-title">
+      <div class="pm-wide-drawer">
+        <div class="pm-card-head">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <h3 class="pm-card-title" id="pm-wide-log-title">Execution Logs</h3>
+              <span class="pm-scope-pill" id="pm-wide-log-scope" style="display:none;">--</span>
+            </div>
+            <p class="pm-card-subtitle" id="pm-wide-log-sub">--</p>
+          </div>
+          <div class="pm-wide-log-toolbar">
+            <select id="pm-wide-log-severity" class="pm-select" aria-label="Filter log severity" style="display:none;height:30px;padding:0 8px;font-size:12px;">
+              <option value="ALL">All severities</option>
+              <option value="WARNING">Warning &amp; Error</option>
+              <option value="ERROR">Error only</option>
+            </select>
+            <a id="pm-wide-log-console" href="#" target="_blank" rel="noopener" class="pm-btn pm-btn-sm" style="display:none;">
+              <i data-lucide="external-link" style="width:13px;height:13px;"></i>
+              <span>Cloud Console</span>
+            </a>
+            <button type="button" class="pm-btn pm-btn-sm pm-btn-ghost" id="pm-wide-log-close" aria-label="Close logs drawer">Close</button>
+          </div>
+        </div>
+        <div class="pm-wide-drawer-body" id="pm-wide-log-body"></div>
+      </div>
+    </div>
+  </main>
+
+  <script src="/static/monitor_components.js?v=2.31.0"></script>
+  <script src="/static/pipeline_monitor.js?v=2.31.0"></script>
+</body>
+</html>

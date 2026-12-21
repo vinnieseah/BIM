@@ -166,11 +166,17 @@ def _ingest_single_website_publisher(
         publisher_stats["raw"] = len(items)
         publisher_stats["apify_run_id"] = run_meta.get("apify_run_id")
         publisher_stats["apify_dataset_id"] = run_meta.get("apify_dataset_id")
+        publisher_stats["apify_actor_id"] = run_meta.get("apify_actor_id")
+        publisher_stats["apify_status"] = run_meta.get("apify_status")
+        publisher_stats["usage_usd"] = run_meta.get("usage_usd")
+        publisher_stats["duration_s"] = run_meta.get("duration_s")
         publisher_stats["status"] = "SUCCESS"
 
         task_dedup: Dict[str, Dict[str, Any]] = {}
         in_batch_dups = 0
         skipped = 0
+        invalid_dates = 0
+        outside_window = 0
 
         for item in items:
             record, reason = process_website_item(
@@ -186,11 +192,23 @@ def _ingest_single_website_publisher(
                 task_dedup[rec_id] = record
             else:
                 skipped += 1
+                if reason == "missing_published_at":
+                    invalid_dates += 1
+                elif reason == "outside_window":
+                    outside_window += 1
+
+        from ingestion_stats import evaluate_sponsor_extraction_quality
 
         kept_records = list(task_dedup.values())
+        quality = evaluate_sponsor_extraction_quality(kept_records)
         publisher_stats["valid"] = len(kept_records)
+        publisher_stats["parsed_items"] = len(kept_records) + in_batch_dups + outside_window
         publisher_stats["incoming_duplicates"] = in_batch_dups
         publisher_stats["skipped"] = skipped
+        publisher_stats["invalid_dates"] = invalid_dates
+        publisher_stats["outside_window"] = outside_window
+        publisher_stats.update(quality)
+        publisher_stats["_records"] = kept_records
 
         print(
             f"[{publisher}] Finished Task ID {task_id} -> Raw: {len(items)}, "

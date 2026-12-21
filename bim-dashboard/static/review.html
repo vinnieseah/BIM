@@ -1,11 +1,19 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>BIM Human Review Dashboard | AsiaOne Sponsor & Industry Review</title>
+  <title>BIM</title>
   <meta name="description" content="Human-in-the-loop sponsor and industry review dashboard connected directly to BigQuery datasets.">
-  <link rel="stylesheet" href="/static/style.css?v=2.14.9">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2.31.0">
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png?v=2.31.0">
+  <link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png?v=2.31.0">
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=2.31.0">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v=2.31.0">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css?v=2.31.0">
   <!-- Chart.js CDN -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <!-- Lucide Icons -->
@@ -29,13 +37,30 @@
         <a href="/review" class="nav-link nav-review active">
           Review <span class="review-badge" id="nav-review-badge">0</span>
         </a>
+        <span class="nav-divider">|</span>
+        <a href="/pipeline-monitor" class="nav-link">Pipeline Monitor</a>
       </nav>
     </div>
   </header>
 
-  <!-- 2. SIMPLIFIED 4-KPI ROW -->
+  <!-- TAB SWITCHER: HUMAN REVIEW vs CORE DICTIONARY -->
+  <div class="dashboard-container" style="padding-top: 16px; padding-bottom: 0;">
+    <div class="review-nav-tabs" role="tablist">
+      <button type="button" id="tab-btn-review" class="review-tab-btn active" data-tab="human-review">
+        <i data-lucide="check-square" style="width: 16px; height: 16px;"></i> Human Review
+      </button>
+      <button type="button" id="tab-btn-dictionary" class="review-tab-btn" data-tab="core-dictionary">
+        <i data-lucide="book-open" style="width: 16px; height: 16px;"></i> Core Dictionary
+      </button>
+    </div>
+  </div>
+
+  <!-- TAB 1 CONTENT: HUMAN REVIEW -->
+  <div id="panel-human-review">
+
+  <!-- 2. SIMPLIFIED 3-KPI ROW -->
   <section class="kpi-band">
-    <div class="kpi-grid review-kpi-grid-4">
+    <div class="kpi-grid review-kpi-grid-3">
       <!-- KPI 1: LEFT TO REVIEW -->
       <div class="kpi-item" id="kpi-rev-left-box">
         <i data-lucide="inbox" class="kpi-icon"></i>
@@ -56,23 +81,11 @@
         </div>
         <div class="kpi-label">Resolve</div>
         <div class="kpi-footer">
-          <div class="kpi-sub" id="kpi-rev-resolve-delta">0% of left to review</div>
+          <div class="kpi-sub" id="kpi-rev-resolve-delta">100% of left to review</div>
         </div>
       </div>
 
-      <!-- KPI 3: NEEDS CHECK -->
-      <div class="kpi-item" id="kpi-rev-check-box">
-        <i data-lucide="check-square" class="kpi-icon"></i>
-        <div class="kpi-value-row">
-          <span class="kpi-value" id="kpi-rev-check">0</span>
-        </div>
-        <div class="kpi-label">Needs Check</div>
-        <div class="kpi-footer">
-          <div class="kpi-sub" id="kpi-rev-check-delta">0% of left to review</div>
-        </div>
-      </div>
-
-      <!-- KPI 4: COMPLETED -->
+      <!-- KPI 3: COMPLETED -->
       <div class="kpi-item" id="kpi-rev-completed-box">
         <i data-lucide="check-circle" class="kpi-icon"></i>
         <div class="kpi-value-row">
@@ -136,7 +149,6 @@
             <select id="filter-review-flag" class="filter-select">
               <option value="All">Review Flag: All</option>
               <option value="Resolve">Resolve</option>
-              <option value="Check">Needs Check</option>
               <option value="Done">Done</option>
             </select>
 
@@ -163,8 +175,8 @@
                 <th class="th-sponsor-raw">Sponsor Raw</th>
                 <th class="th-resolved-sponsor">Resolved Sponsor(s)</th>
                 <th class="th-industry">Industry</th>
+                <th class="th-event">Event</th>
                 <th class="th-content">Content</th>
-                <th class="th-notes">Notes</th>
                 <th class="th-action">Actions</th>
               </tr>
             </thead>
@@ -198,6 +210,337 @@
       </div>
     </section>
   </main>
+  </div> <!-- /#panel-human-review -->
+
+  <!-- TAB 2 CONTENT: CORE DICTIONARY & HIERARCHY -->
+  <div id="panel-core-dictionary" style="display:none; margin-top: 16px; margin-bottom: 48px;" class="dashboard-container">
+    <div id="dict-toast-container" style="position:fixed; bottom:24px; right:24px; z-index:200; display:flex; flex-direction:column; gap:8px;"></div>
+
+    <!-- SUB-TAB 1: CORE DICTIONARY (3-ROW COMPACT LAYOUT) -->
+    <section id="tab-panel-dictionary" class="dict-tab-panel">
+      <!-- ROW 1: HEADER & ACTIONS -->
+      <div class="dict-header-row" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 12px;">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <h2 style="margin: 0; font-size: 18px; font-weight: 700; color: #101828;">Canonical Entities</h2>
+          <span class="heading-count-badge" id="dict-total-count-badge">0</span>
+          <span id="dict-summary-line" style="font-size: 12px; color: #667085; margin-left: 8px;">Loading dictionary...</span>
+        </div>
+        <div class="dict-action-group" style="display: flex; align-items: center; gap: 8px;">
+          <!-- More Actions Dropdown -->
+          <div class="dict-more-dropdown-wrapper" style="position: relative;">
+            <button type="button" id="btn-dict-more-actions" class="btn btn-secondary dict-btn-sm" style="display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; background: #FFFFFF; border: 1px solid var(--border-light); border-radius: var(--radius-sm); color: var(--text-main);">
+              <i data-lucide="more-horizontal" style="width: 14px; height: 14px;"></i> More Actions <i data-lucide="chevron-down" style="width: 13px; height: 13px;"></i>
+            </button>
+            <div id="dict-more-actions-menu" class="dropdown-menu" style="display: none; position: absolute; right: 0; top: 100%; margin-top: 4px; z-index: 100; min-width: 220px; background: #FFFFFF; border: 1px solid var(--border-light); border-radius: var(--radius-sm); box-shadow: var(--shadow-md); padding: 6px 0;">
+              <button type="button" class="dict-dropdown-menu-item" id="menu-browse-hierarchy" style="display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 14px; font-size: 12.5px; border: none; background: none; text-align: left; cursor: pointer; color: var(--text-main);">
+                <i data-lucide="git-fork" style="width: 14px; height: 14px; color: #475467;"></i> Browse Hierarchy
+              </button>
+              <button type="button" class="dict-dropdown-menu-item" id="menu-view-resolved" style="display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 14px; font-size: 12.5px; border: none; background: none; text-align: left; cursor: pointer; color: var(--text-main);">
+                <i data-lucide="check-check" style="width: 14px; height: 14px; color: #475467;"></i> View Resolved Sponsors
+              </button>
+              <div style="height: 1px; background: var(--border-light); margin: 4px 0;"></div>
+              <button type="button" class="dict-dropdown-menu-item" id="btn-run-auto-resolve" style="display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 14px; font-size: 12.5px; border: none; background: none; text-align: left; cursor: pointer; color: var(--text-main);">
+                <i data-lucide="refresh-cw" style="width: 14px; height: 14px; color: #475467;"></i> Run Auto-Resolve Sweep
+              </button>
+              <button type="button" class="dict-dropdown-menu-item" id="btn-open-merge-modal" style="display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 14px; font-size: 12.5px; border: none; background: none; text-align: left; cursor: pointer; color: var(--text-main);">
+                <i data-lucide="git-merge" style="width: 14px; height: 14px; color: #475467;"></i> Merge Entities
+              </button>
+            </div>
+          </div>
+          <button type="button" id="btn-new-entity" class="cta-btn" style="padding: 7px 14px; font-size: 12.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; border-radius: var(--radius-sm);">
+            <i data-lucide="plus" style="width: 14px; height: 14px;"></i> New Entity
+          </button>
+        </div>
+      </div>
+
+      <!-- ROW 2: FILTERS TOOLBAR -->
+      <div class="dict-filters-row" style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; background: #FFFFFF; padding: 12px 14px; border: 1px solid var(--border-light); border-radius: var(--radius-sm);">
+        <div class="search-input-wrapper" style="flex: 1; min-width: 240px; position: relative;">
+          <input type="text" id="dict-search-input" class="dict-input" style="width: 100%; box-sizing: border-box;" placeholder="Search ID, canonical name, alias, parent...">
+        </div>
+        <select id="dict-filter-type" class="dict-select" style="min-width: 150px;">
+          <option value="">All Entity Types</option>
+        </select>
+        <select id="dict-filter-industry" class="dict-select" style="min-width: 170px;">
+          <option value="">All Industries</option>
+        </select>
+        <select id="dict-filter-parent-status" class="dict-select" style="min-width: 160px;">
+          <option value="">All Parent Links</option>
+          <option value="no_parent">No Parents (0)</option>
+          <option value="has_parent">Has Parent(s) (1+)</option>
+          <option value="multi_parent">Multiple Parents (2+)</option>
+          <option value="is_parent">Parent Entities Only</option>
+        </select>
+      </div>
+
+      <!-- ROW 3: COMPACT TABLE -->
+      <div class="dict-table-wrap">
+        <table class="dict-table">
+          <thead>
+            <tr>
+              <th>Canonical Sponsor</th>
+              <th>Type / Event</th>
+              <th>Industry / Sub-Industry</th>
+              <th>Aliases</th>
+              <th>Direct Parents</th>
+              <th>Content</th>
+              <th style="text-align: right;">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="dict-table-body">
+            <tr><td colspan="7" style="text-align:center; padding:32px; color:#667085;">Loading Core Dictionary...</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div id="dict-pagination" style="display:flex; justify-content:space-between; align-items:center; margin-top:14px; font-size:12px; color:#475467;"></div>
+    </section>
+
+    <!-- SUB-TAB 2: SIMPLE 1-LEVEL SPONSOR HIERARCHY -->
+    <section id="tab-panel-hierarchy" class="dict-tab-panel" style="display:none;">
+      <button type="button" class="btn-back-to-dict dict-btn-sm" style="display: inline-flex; align-items: center; gap: 4px; margin-bottom: 12px; cursor: pointer; padding: 6px 12px; border: 1px solid var(--border-light); border-radius: var(--radius-sm); background: #FFFFFF; color: var(--text-main); font-weight: 600;">
+        <i data-lucide="arrow-left" style="width: 13px; height: 13px;"></i> Back to Core Dictionary
+      </button>
+      <div class="dict-hier-card">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px;">
+          <div>
+            <h2 style="margin:0; font-size:16px; color:#101828;">Direct Parent Relationship Inspector (1-Level Only)</h2>
+            <p style="margin:4px 0 0; font-size:12px; color:#667085;">Inspect or edit an entity and its immediate parent organisations (0, 1, or multiple direct parents).</p>
+          </div>
+          <div class="dict-search-dropdown" style="min-width:300px;">
+            <input type="text" id="hier-entity-search" class="dict-input" style="width:100%;" placeholder="Search sponsor entity by name or ID...">
+            <div id="hier-entity-dropdown" class="dict-dropdown-list" style="display:none;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="hier-detail-container" style="margin-top:16px;">
+        <div class="dict-hier-card" style="color:#667085; font-size:13px;">Select any entity above or click <strong>Hierarchy</strong> from the Core Dictionary table to inspect its immediate direct parents and children.</div>
+      </div>
+    </section>
+
+    <!-- SUB-TAB 3: RESOLVED SPONSORS -->
+    <section id="tab-panel-resolved" class="dict-tab-panel" style="display:none;">
+      <button type="button" class="btn-back-to-dict dict-btn-sm" style="display: inline-flex; align-items: center; gap: 4px; margin-bottom: 12px; cursor: pointer; padding: 6px 12px; border: 1px solid var(--border-light); border-radius: var(--radius-sm); background: #FFFFFF; color: var(--text-main); font-weight: 600;">
+        <i data-lucide="arrow-left" style="width: 13px; height: 13px;"></i> Back to Core Dictionary
+      </button>
+      <div class="dict-toolbar">
+        <div class="dict-filter-group">
+          <input type="text" id="resolved-search-input" class="dict-input" style="min-width:260px;" placeholder="Search record ID, title, sponsor name...">
+          <select id="resolved-filter-industry" class="dict-select">
+            <option value="">All Industries</option>
+          </select>
+        </div>
+        <div class="dict-action-group">
+          <button type="button" id="btn-refresh-resolved" class="dict-btn-sm">Refresh</button>
+        </div>
+      </div>
+
+      <div id="resolved-summary-line" style="font-size:12px; color:#667085; margin-bottom:10px;">Loading resolved records...</div>
+
+      <div class="dict-table-wrap">
+        <table class="dict-table">
+          <thead>
+            <tr>
+              <th>Content / Record ID</th>
+              <th>Canonical Sponsor (ID)</th>
+              <th>Type / Event</th>
+              <th>Industry</th>
+              <th>Direct Parent(s) &amp; parent_ids</th>
+              <th>Method</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="resolved-table-body">
+            <tr><td colspan="7" style="text-align:center; padding:32px; color:#667085;">Switch to Resolved Sponsors tab to load.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div id="resolved-pagination" style="display:flex; justify-content:space-between; align-items:center; margin-top:14px; font-size:12px; color:#475467;"></div>
+    </section>
+
+    <!-- CREATE / EDIT ENTITY MODAL -->
+    <div id="entity-modal" class="modal-backdrop" style="display:none; position:fixed; inset:0; background:rgba(16,24,40,0.55); z-index:120; align-items:center; justify-content:center;">
+      <div class="dict-modal-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #EAECF0; padding-bottom:12px;">
+          <div>
+            <h3 id="entity-modal-title" style="margin:0; font-size:17px; color:#101828;">Edit Core Dictionary Entity</h3>
+            <span id="entity-modal-id-label" style="font-size:12px; color:#667085;"></span>
+          </div>
+          <button type="button" id="btn-close-entity-modal" class="dict-btn-sm">&times; Close</button>
+        </div>
+
+        <form id="entity-form">
+          <div class="dict-form-grid">
+            <div class="dict-form-field">
+              <label for="ent-true-name">Canonical Sponsor Name *</label>
+              <input type="text" id="ent-true-name" class="dict-input" required>
+            </div>
+            <div class="dict-form-field">
+              <label for="ent-legal-name">Legal Company Name (optional)</label>
+              <input type="text" id="ent-legal-name" class="dict-input" placeholder="e.g. GameOn Dreamers (SG) Pte. Ltd.">
+            </div>
+            <div class="dict-form-field">
+              <label for="ent-entity-type">Entity Type</label>
+              <select id="ent-entity-type" class="dict-select">
+                <option value="COMPANY">COMPANY</option>
+                <option value="BRAND">BRAND</option>
+                <option value="EVENT">EVENT</option>
+                <option value="GOVERNMENT_AGENCY">GOVERNMENT_AGENCY</option>
+                <option value="EDUCATIONAL_INSTITUTION">EDUCATIONAL_INSTITUTION</option>
+                <option value="PROPERTY">PROPERTY</option>
+                <option value="PRODUCT">PRODUCT</option>
+                <option value="ORGANISATION">ORGANISATION</option>
+              </select>
+            </div>
+            <div class="dict-form-field" style="justify-content:flex-end;">
+              <label style="display:flex; align-items:center; gap:8px; cursor:pointer; padding:8px 0;">
+                <input type="checkbox" id="ent-is-event">
+                <span>Is Event (`is_event = true`)</span>
+              </label>
+            </div>
+            <div class="dict-form-field">
+              <label for="ent-primary-industry">Primary Industry *</label>
+              <select id="ent-primary-industry" class="dict-select" required></select>
+            </div>
+            <div class="dict-form-field">
+              <label for="ent-sub-industry">Sub-Industry (optional)</label>
+              <input type="text" id="ent-sub-industry" class="dict-input" placeholder="e.g. Gaming & Entertainment">
+            </div>
+            <div class="dict-form-field">
+              <label for="ent-verification-status">Verification Status</label>
+              <select id="ent-verification-status" class="dict-select">
+                <option value="VERIFIED">VERIFIED</option>
+                <option value="PROVISIONAL">PROVISIONAL</option>
+                <option value="UNVERIFIED">UNVERIFIED</option>
+              </select>
+            </div>
+            <div class="dict-form-field">
+              <label for="ent-evidence">Supporting Evidence (URL / note)</label>
+              <input type="text" id="ent-evidence" class="dict-input" placeholder="Official website, ACRA, press release...">
+            </div>
+
+            <div class="dict-form-field full">
+              <label>Verified Aliases</label>
+              <div id="ent-aliases-chips" style="min-height:26px; margin-bottom:4px;"></div>
+              <div style="display:flex; gap:8px;">
+                <input type="text" id="ent-new-alias-input" class="dict-input" style="flex:1;" placeholder="Add verified alias (no ';' or '|')...">
+                <button type="button" id="btn-add-ent-alias" class="dict-btn-sm">+ Add Alias</button>
+              </div>
+            </div>
+
+            <div class="dict-form-field full">
+              <label>Direct Parent Entities (0, 1, or multiple)</label>
+              <div id="ent-parents-list" style="display:flex; flex-direction:column; gap:6px; margin-bottom:6px;"></div>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <div class="dict-search-dropdown" style="flex:1;">
+                  <input type="text" id="ent-parent-search" class="dict-input" style="width:100%;" placeholder="Search existing parent entity by name or ID...">
+                  <div id="ent-parent-dropdown" class="dict-dropdown-list" style="display:none;"></div>
+                </div>
+                <button type="button" id="btn-toggle-inline-parent" class="dict-btn-sm">+ Create New Parent</button>
+              </div>
+              <div id="ent-inline-parent-box" class="dict-inline-create-box" style="display:none;">
+                <div style="font-size:12px; font-weight:700; margin-bottom:8px;">Create New Direct Parent Entity &amp; Link</div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                  <input type="text" id="inline-parent-name" class="dict-input" placeholder="Parent company / organiser name *">
+                  <select id="inline-parent-type" class="dict-select">
+                    <option value="COMPANY">COMPANY</option>
+                    <option value="ORGANISATION">ORGANISATION</option>
+                    <option value="GOVERNMENT_AGENCY">GOVERNMENT_AGENCY</option>
+                    <option value="EDUCATIONAL_INSTITUTION">EDUCATIONAL_INSTITUTION</option>
+                  </select>
+                  <select id="inline-parent-industry" class="dict-select"></select>
+                  <select id="inline-parent-rel" class="dict-select">
+                    <option value="OWNED_BY">OWNED_BY</option>
+                    <option value="OPERATED_BY">OPERATED_BY</option>
+                    <option value="ORGANISED_BY">ORGANISED_BY</option>
+                    <option value="DEVELOPED_BY">DEVELOPED_BY</option>
+                    <option value="SUPERVISED_BY">SUPERVISED_BY</option>
+                    <option value="PART_OF">PART_OF</option>
+                  </select>
+                </div>
+                <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:8px;">
+                  <button type="button" id="btn-cancel-inline-parent" class="dict-btn-sm">Cancel</button>
+                  <button type="button" id="btn-create-inline-parent" class="dict-btn-sm" style="background:#FF5A00; color:#fff; border-color:#FF5A00;">Create &amp; Add Parent</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="dict-form-field full" style="background:#F9FAFB; padding:10px 12px; border-radius:8px; flex-direction:row; flex-wrap:wrap; gap:18px;">
+              <label style="display:flex; align-items:center; gap:6px; font-weight:500; cursor:pointer;">
+                <input type="checkbox" id="ent-propagate-metadata" checked>
+                <span>Propagate canonical name &amp; industry changes to all linked content</span>
+              </label>
+              <label style="display:flex; align-items:center; gap:6px; font-weight:500; cursor:pointer;">
+                <input type="checkbox" id="ent-run-auto-resolve" checked>
+                <span>Auto-resolve matching unresolved records immediately</span>
+              </label>
+            </div>
+          </div>
+
+          <div id="entity-modal-error" style="color:#B42318; font-size:12px; margin-top:10px; display:none;"></div>
+
+          <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px; border-top:1px solid #EAECF0; padding-top:14px;">
+            <button type="button" id="btn-cancel-entity-modal" class="dict-btn-sm">Cancel</button>
+            <button type="submit" id="btn-save-entity" class="cta-btn" style="padding:9px 18px; font-size:13px;">Save Changes</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- MERGE ENTITIES MODAL -->
+    <div id="merge-modal" class="modal-backdrop" style="display:none; position:fixed; inset:0; background:rgba(16,24,40,0.55); z-index:120; align-items:center; justify-content:center;">
+      <div class="dict-modal-card" style="width:min(620px, 94vw);">
+        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #EAECF0; padding-bottom:12px;">
+          <h3 style="margin:0; font-size:17px;">Merge Duplicate Entities</h3>
+          <button type="button" id="btn-close-merge-modal" class="dict-btn-sm">&times; Close</button>
+        </div>
+        <div style="margin-top:14px; display:flex; flex-direction:column; gap:12px;">
+          <div class="dict-form-field">
+            <label for="merge-source-ids">Source Entity IDs to Merge (comma-separated, will be removed)</label>
+            <input type="text" id="merge-source-ids" class="dict-input" placeholder="e.g. SP1801, SP1802">
+          </div>
+          <div class="dict-form-field">
+            <label for="merge-target-id">Target Canonical Entity ID (will absorb aliases, content &amp; parents)</label>
+            <input type="text" id="merge-target-id" class="dict-input" placeholder="e.g. SP1800">
+          </div>
+          <div id="merge-modal-error" style="color:#B42318; font-size:12px; display:none;"></div>
+          <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:6px;">
+            <button type="button" id="btn-cancel-merge" class="dict-btn-sm">Cancel</button>
+            <button type="button" id="btn-confirm-merge" class="cta-btn" style="padding:9px 16px; font-size:13px;">Confirm Merge</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SAFE DELETE ENTITY MODAL -->
+    <div id="delete-entity-modal" class="modal-backdrop" style="display:none; position:fixed; inset:0; background:rgba(16,24,40,0.55); z-index:120; align-items:center; justify-content:center;">
+      <div class="dict-modal-card" style="width:min(540px, 94vw);">
+        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #EAECF0; padding-bottom:12px;">
+          <h3 style="margin:0; font-size:17px; color:#B42318;">Safely Delete Core Dictionary Entity</h3>
+          <button type="button" id="btn-close-delete-entity" class="dict-btn-sm">&times; Close</button>
+        </div>
+        <p id="delete-entity-summary" style="font-size:13px; color:#344054; margin:12px 0;"></p>
+        <div style="display:flex; flex-direction:column; gap:10px; font-size:13px;">
+          <label style="display:flex; gap:8px; align-items:flex-start; cursor:pointer;">
+            <input type="radio" name="delete-mode" value="unresolve" checked>
+            <span><strong>Return linked content to Unresolved Queue</strong> (never deletes original scraped articles/posts)</span>
+          </label>
+          <label style="display:flex; gap:8px; align-items:flex-start; cursor:pointer;">
+            <input type="radio" name="delete-mode" value="reassign">
+            <span><strong>Reassign linked content to another entity</strong></span>
+          </label>
+          <input type="text" id="delete-replacement-id" class="dict-input" placeholder="Replacement Entity ID (e.g. SP0012)" style="display:none;">
+        </div>
+        <div id="delete-entity-error" style="color:#B42318; font-size:12px; margin-top:8px; display:none;"></div>
+        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
+          <button type="button" id="btn-cancel-delete-entity" class="dict-btn-sm">Cancel</button>
+          <button type="button" id="btn-confirm-delete-entity" class="dict-btn-sm dict-btn-danger" style="padding:8px 16px;">Delete Entity</button>
+        </div>
+      </div>
+    </div>
+  </div> <!-- /#panel-core-dictionary -->
 
 
 
@@ -245,11 +588,6 @@
               </label>
             </div>
           </div>
-
-          <div class="form-group" style="margin-bottom: 8px;">
-            <label class="form-label" style="display: block; margin-bottom: 6px; font-size: 13px;">Notes (Optional)</label>
-            <textarea id="delete-record-notes" class="form-input" rows="2" placeholder="Add any additional context or audit notes..." style="font-size: 13px; resize: vertical;"></textarea>
-          </div>
         </form>
       </div>
       <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 10px; padding: 12px 20px; background: #F8FAFC; border-top: 1px solid #E2E8F0;">
@@ -276,14 +614,8 @@
     </div>
   </div>
 
-  <!-- TOAST CONFIRMATION -->
-  <div id="toast-notification" class="toast-notification">
-    <i data-lucide="check-circle" class="toast-icon"></i>
-    <span id="toast-message">Review decision applied successfully!</span>
-  </div>
-
-
-  <script src="/static/dropdown.js?v=2.14.9"></script>
-  <script src="/static/review.js?v=2.14.9"></script>
+  <script src="/static/dropdown.js?v=2.31.0"></script>
+  <script src="/static/review.js?v=2.31.0"></script>
+  <script src="/static/dictionary.js?v=2.31.0"></script>
 </body>
 </html>

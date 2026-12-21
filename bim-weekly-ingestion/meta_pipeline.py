@@ -95,6 +95,7 @@ def run_meta_pipeline(
     sponsors_raw_list: List[Dict[str, Any]] = []
     meta_raw_list: List[Dict[str, Any]] = []
     outside_meta_window_count = 0
+    invalid_dates = 0
     skipped_other_count = 0
 
     for row in items:
@@ -109,6 +110,7 @@ def run_meta_pipeline(
 
         # Enforce strict Python date boundary: window_start <= published_at < window_end
         if not pub_at_dt:
+            invalid_dates += 1
             pub_date_str = "missing"
             is_in_window = False
         elif isinstance(window_start, datetime) and isinstance(window_end, datetime):
@@ -164,16 +166,25 @@ def run_meta_pipeline(
     print(f"Outside-window rows rejected: {outside_meta_window_count}")
     print(f"Valid in-window rows:         {len(meta_records)}\n")
 
+    from ingestion_stats import evaluate_sponsor_extraction_quality
+
+    quality = evaluate_sponsor_extraction_quality(sponsors_records)
     meta_stats = {
         "raw": len(items),
+        "parsed_items": len(items) - invalid_dates,
         "valid": len(meta_records),
         "incoming_duplicates": in_batch_dups,
         "outside_window_rejected": outside_meta_window_count,
+        "invalid_dates": invalid_dates,
         "skipped": outside_meta_window_count + skipped_other_count,
         "apify_run_id": run_meta.get("apify_run_id"),
         "apify_dataset_id": run_meta.get("apify_dataset_id"),
         "apify_task_id": META_TASK_ID,
         "apify_actor_id": run_meta.get("apify_actor_id"),
+        "apify_status": run_meta.get("apify_status"),
+        "usage_usd": run_meta.get("usage_usd"),
+        "duration_s": run_meta.get("duration_s"),
+        **quality,
     }
 
     return sponsors_records, meta_records, meta_stats

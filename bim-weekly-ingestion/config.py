@@ -19,7 +19,7 @@ DEFAULT_AUDIT_LOG_TABLE = os.environ.get("BQ_AUDIT_LOG_TABLE", "ingestion_runs")
 DEFAULT_RAW_DATASET_ID = os.environ.get("BQ_RAW_DATASET", "raw_ingestion")
 DEFAULT_RAW_TELEGRAM_TABLE = os.environ.get("BQ_RAW_TELEGRAM_TABLE", "telegram_posts")
 
-# Apify Secret Key Name
+# Direct Apify API Token Environment Variable Name
 APIFY_TOKEN_ENV_VAR = "APIFY_API_TOKEN"
 
 # 9 Website Apify Task IDs
@@ -90,6 +90,12 @@ SPONSORS_SCHEMA_SPEC = {
     "sponsors_raw": ("STRING", "REPEATED"),
     "media_urls": ("STRING", "REPEATED"),
     "scraped_at": ("TIMESTAMP", "NULLABLE"),
+    "review_status": ("STRING", "NULLABLE"),
+    "deleted_at": ("TIMESTAMP", "NULLABLE"),
+    "deleted_by": ("STRING", "NULLABLE"),
+    "deletion_reason": ("STRING", "NULLABLE"),
+    "meta_details": ("RECORD", "NULLABLE"),
+    "related_content": ("RECORD", "REPEATED"),
 }
 
 META_SCHEMA_SPEC = {
@@ -145,6 +151,9 @@ AUDIT_LOG_SCHEMA_SPEC = {
     "completed_at": ("TIMESTAMP", "NULLABLE"),
     "error_message": ("STRING", "NULLABLE"),
     "apify_runs_json": ("JSON", "NULLABLE"),
+    "workflow_execution_id": ("STRING", "NULLABLE"),
+    "execution_type": ("STRING", "NULLABLE"),
+    "telemetry_json": ("JSON", "NULLABLE"),
 }
 
 PUBLISHER_ALIASES = {
@@ -167,6 +176,7 @@ PUBLISHER_ALIASES = {
     "mothershipsg": "Mothership",
     "8days": "8days",
     "8dayssg": "8days",
+    "8dayssingapore": "8days",
     "eightdays": "8days",
     "eight_days": "8days",
     "8_days": "8days",

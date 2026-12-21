@@ -1,0 +1,243 @@
+# Canonical Cloud Workflows definition for BIM Weekly Orchestration (V2.5 Reliability Hardened)
+# Fails fast on ingestion failures (skipping classifier), handles PARTIAL_FAILURE safely,
+# propagates classifier errors without swallowing, and logs structured monitoring markers.
+
+main:
+  params: [args]
+  steps:
+    - init:
+        assign:
+          - project_id: "asiaone-generative-ai"
+          - region: "asia-southeast1"
+          - ingestion_job: "bim-weekly-ingestion"
+          - classifier_job: "bim-industry-classifier"
+          - workflow_exec_id: '${sys.get_env("GOOGLE_CLOUD_WORKFLOW_EXECUTION_ID")}'
+          - workflow_start_iso: '${time.format(sys.now())}'
+          - ingestion_failed: false
+          - ingestion_error_str: ""
+          - should_run_classifier: false
+          - final_failure_reason: ""
+          - audit_status: "UNKNOWN"
+          - audit_run_id: ""
+          - audit_error: ""
+          - total_added: 0
+          - sql_select: "SELECT pipeline_run_id, status, IFNULL(error_message, '') AS error_message, (COALESCE(CAST(JSON_VALUE(website_stats_json, '$.added') AS INT64), 0) + COALESCE(CAST(JSON_VALUE(meta_stats_json, '$.added') AS INT64), 0) + COALESCE(CAST(JSON_VALUE(telegram_stats_json, '$.added') AS INT64), 0)) AS total_added "
+          - sql_from: '${"FROM `" + project_id + ".branded_content.ingestion_runs` WHERE started_at >= TIMESTAMP_SUB(TIMESTAMP(\x27" + workflow_start_iso + "\x27), INTERVAL 60 SECOND) ORDER BY started_at DESC LIMIT 1"}'
+
+    - log_ingestion_start:
+        call: sys.log
+        args:
+          text: '${"BIM_WORKFLOW_START: Step 1 BIM Weekly Ingestion (wf_start=" + workflow_start_iso + ")"}'
+          severity: "INFO"
+
+    - run_ingestion_step:
+        try:
+          steps:
+            - invoke_ingestion_branch:
+                switch:
+                  - condition: '${args != null and "ingestion_args" in args and len(args.ingestion_args) > 0}'
+                    steps:
+                      - run_with_override:
+                          call: googleapis.run.v1.namespaces.jobs.run
+                          args:
+                            name: '${"namespaces/" + project_id + "/jobs/" + ingestion_job}'
+                            location: '${region}'
+                            body:
+                              overrides:
+                                containerOverrides:
+                                  - args: '${args.ingestion_args}'
+                                    env:
+                                      - name: "WORKFLOW_EXECUTION_ID"
+                                        value: '${workflow_exec_id}'
+                                      - name: "EXECUTION_TYPE"
+                                        value: '${default(map.get(args, "execution_type"), "verification")}'
+                          result: ingestion_result
+                      - check_override_fail:
+                          switch:
+                            - condition: '${default(map.get(ingestion_result.status, "failedCount"), 0) > 0}'
+                              raise: '${"Ingestion job reported failedCount=" + string(ingestion_result.status.failedCount)}'
+                    next: ingestion_try_done
+            - run_default_ingestion:
+                call: googleapis.run.v1.namespaces.jobs.run
+                args:
+                  name: '${"namespaces/" + project_id + "/jobs/" + ingestion_job}'
+                  location: '${region}'
+                  body:
+                    overrides:
+                      containerOverrides:
+                        - env:
+                            - name: "WORKFLOW_EXECUTION_ID"
+                              value: '${workflow_exec_id}'
+                            - name: "EXECUTION_TYPE"
+                              value: '${default(map.get(args, "execution_type"), "scheduled")}'
+                result: ingestion_result
+            - check_default_fail:
+                switch:
+                  - condition: '${default(map.get(ingestion_result.status, "failedCount"), 0) > 0}'
+                    raise: '${"Ingestion job reported failedCount=" + string(ingestion_result.status.failedCount)}'
+            - ingestion_try_done:
+                assign:
+                  - ingestion_failed: false
+        except:
+          as: ingestion_err
+          steps:
+            - mark_ingestion_failed:
+                assign:
+                  - ingestion_failed: true
+                  - err_exec_name: "unknown-execution"
+                  - err_msg: '${default(map.get(ingestion_err, "message"), "Cloud Run ingestion failed")}'
+            - extract_ingestion_exec_name:
+                switch:
+                  - condition: '${"operation" in ingestion_err and "metadata" in ingestion_err.operation and "name" in ingestion_err.operation.metadata}'
+                    assign:
+                      - err_exec_name: '${ingestion_err.operation.metadata.name}'
+            - set_safe_ingestion_err:
+                assign:
+                  - ingestion_error_str: '${err_msg + " (execution=" + err_exec_name + ")"}'
+
+    - query_latest_ingestion_audit:
+        try:
+          steps:
+            - bq_audit_query:
+                call: googleapis.bigquery.v2.jobs.query
+                args:
+                  projectId: '${project_id}'
+                  body:
+                    useLegacySql: false
+                    query: '${sql_select + sql_from}'
+                result: bq_audit_resp
+            - parse_audit_row:
+                switch:
+                  - condition: '${"rows" in bq_audit_resp and len(bq_audit_resp.rows) > 0}'
+                    assign:
+                      - row_f: '${bq_audit_resp.rows[0].f}'
+                      - audit_run_id: '${default(row_f[0].v, "")}'
+                      - audit_status: '${default(row_f[1].v, "UNKNOWN")}'
+                      - audit_error: '${default(row_f[2].v, "")}'
+                      - total_added: '${int(default(row_f[3].v, "0"))}'
+        except:
+          as: bq_err
+          steps:
+            - log_audit_query_error:
+                call: sys.log
+                args:
+                  text: '${"BIM_WORKFLOW_AUDIT_QUERY_ERROR: Could not query ingestion_runs: " + json.encode_to_string(bq_err)}'
+                  severity: "WARNING"
+
+    - choose_error_detail:
+        switch:
+          - condition: '${audit_error != ""}'
+            assign:
+              - detail_text: '${audit_error}'
+            next: evaluate_ingestion_outcome
+        next: fallback_detail
+
+    - fallback_detail:
+        assign:
+          - detail_text: '${ingestion_error_str}'
+
+    - evaluate_ingestion_outcome:
+        switch:
+          - condition: '${audit_status == "PARTIAL_FAILURE" and total_added > 0}'
+            steps:
+              - log_partial_with_data:
+                  call: sys.log
+                  args:
+                    text: '${"BIM_WORKFLOW_PARTIAL_INGESTION: Ingestion PARTIAL_FAILURE (run=" + audit_run_id + ", added=" + string(total_added) + "). Classifying committed partial records before failing workflow. Details: " + audit_error}'
+                    severity: "ERROR"
+              - set_partial_classification:
+                  assign:
+                    - should_run_classifier: true
+                    - final_failure_reason: '${"BIM Weekly Ingestion PARTIAL_FAILURE (run=" + audit_run_id + "): " + audit_error}'
+            next: run_classifier_section
+          - condition: '${ingestion_failed or audit_status == "FAILED" or audit_status == "PARTIAL_FAILURE"}'
+            steps:
+              - log_ingestion_fatal:
+                  call: sys.log
+                  args:
+                    text: '${"BIM_WORKFLOW_FAILURE: Ingestion failed (status=" + audit_status + ", run=" + audit_run_id + "); skipping industry classifier. Details: " + detail_text}'
+                    severity: "ERROR"
+              - abort_before_classifier:
+                  raise:
+                    code: 500
+                    message: '${"BIM Weekly Ingestion failed (status=" + audit_status + "); classifier skipped. Details: " + detail_text}'
+
+    - proceed_to_classifier:
+        assign:
+          - should_run_classifier: true
+
+    - run_classifier_section:
+        switch:
+          - condition: '${args != null and "skip_classifier" in args and args.skip_classifier == true}'
+            next: check_deferred_partial_failure
+          - condition: '${should_run_classifier}'
+            steps:
+              - log_classifier_start:
+                  call: sys.log
+                  args:
+                    text: "Starting Step 2: BIM Industry Classifier Job (V2.2)"
+                    severity: "INFO"
+              - run_classifier_step:
+                  try:
+                    steps:
+                      - invoke_classifier:
+                          call: googleapis.run.v1.namespaces.jobs.run
+                          args:
+                            name: '${"namespaces/" + project_id + "/jobs/" + classifier_job}'
+                            location: '${region}'
+                            body:
+                              overrides:
+                                containerOverrides:
+                                  - env:
+                                      - name: "PIPELINE_RUN_ID"
+                                        value: '${audit_run_id}'
+                                      - name: "WORKFLOW_EXECUTION_ID"
+                                        value: '${workflow_exec_id}'
+                                      - name: "EXECUTION_TYPE"
+                                        value: '${default(map.get(args, "execution_type"), "scheduled")}'
+                          result: classifier_result
+                      - verify_classifier_exec:
+                          switch:
+                            - condition: '${default(map.get(classifier_result.status, "failedCount"), 0) > 0}'
+                              raise: '${"Classifier job reported failedCount=" + string(classifier_result.status.failedCount)}'
+                  except:
+                    as: classifier_err
+                    steps:
+                      - init_safe_classifier_err:
+                          assign:
+                            - cls_exec_name: "unknown-execution"
+                            - cls_msg: '${default(map.get(classifier_err, "message"), "Classifier execution failed")}'
+                      - extract_classifier_exec_name:
+                          switch:
+                            - condition: '${"operation" in classifier_err and "metadata" in classifier_err.operation and "name" in classifier_err.operation.metadata}'
+                              assign:
+                                - cls_exec_name: '${classifier_err.operation.metadata.name}'
+                      - log_classifier_failure:
+                          call: sys.log
+                          args:
+                            text: '${"BIM_CLASSIFIER_FAILURE: " + cls_msg + " (execution=" + cls_exec_name + ")"}'
+                            severity: "ERROR"
+                      - propagate_classifier_failure:
+                          raise:
+                            code: 500
+                            message: '${"BIM Industry Classifier failed: " + cls_msg + " (execution=" + cls_exec_name + ")"}'
+
+    - check_deferred_partial_failure:
+        switch:
+          - condition: '${final_failure_reason != ""}'
+            raise:
+              code: 500
+              message: '${final_failure_reason}'
+
+    - log_pipeline_complete:
+        call: sys.log
+        args:
+          text: '${"BIM_WORKFLOW_HEARTBEAT: BIM Weekly Orchestration Completed Successfully! (audit_run=" + audit_run_id + ", status=" + audit_status + ")"}'
+          severity: "INFO"
+
+    - return_result:
+        return:
+          status: "SUCCESS"
+          ingestion_run_id: '${audit_run_id}'
+          ingestion_status: '${audit_status}'
+          classifier: '${default(classifier_result, null)}'
