@@ -48,7 +48,23 @@ CONFIGURED_TELEGRAM_CHANNELS: Dict[str, str] = {
     "TheStraitsTimes": "The Straits Times",
 }
 
-# 9 Supported Website Publishers
+# Apify API Token Configuration
+APIFY_TOKEN_ENV_VAR = "APIFY_API_TOKEN"
+APIFY_API_TOKEN = (os.environ.get("APIFY_API_TOKEN") or os.environ.get("APIFY_TOKEN") or "").strip()
+
+# 9 Supported Website Publishers & Corresponding Apify Task IDs
+WEBSITE_TASKS: Dict[str, str] = {
+    "MustShareNews": "IXc0ficj4uThrBowZ",
+    "CNA": "I7qAsUsYyqFWdBOGJ",
+    "RICE Media": "jgkftmj3hDbb5yMdm",
+    "Vulcan Post": "YxzEQWtFTXneM6sXf",
+    "Mothership": "4BHeBskW8JOoxF7YF",
+    "8days": "vQpzaO7koD1lxfaWC",
+    "AsiaOne": "VTIWQU5xhIia3D0xG",
+    "The Business Times": "RC1gMGda9XqvgsnKH",
+    "The Straits Times": "VmkYTRhKWXq0v4CIQ",
+}
+
 WEBSITE_PUBLISHERS: List[str] = [
     "AsiaOne",
     "Mothership",
@@ -59,6 +75,22 @@ WEBSITE_PUBLISHERS: List[str] = [
     "RICE Media",
     "Vulcan Post",
     "8days",
+]
+
+# Standard BigQuery branded_content.sponsors Table Columns
+SPONSORS_COLUMNS: List[str] = [
+    "record_id",
+    "source_platform",
+    "content_type",
+    "publisher",
+    "content_url",
+    "title",
+    "content_text",
+    "published_at",
+    "published_end",
+    "sponsors_raw",
+    "media_urls",
+    "scraped_at",
 ]
 
 # Canonical Publisher Registry & Alias Mapping (Strict Contract)

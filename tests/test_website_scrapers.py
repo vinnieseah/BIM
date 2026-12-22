@@ -1,9 +1,11 @@
-"""Unit tests for website scrapers and normalization utilities."""
+"""Unit tests for website scrapers, Apify task adapters, and normalization utilities."""
 from __future__ import annotations
 
 from datetime import datetime, timezone, timedelta
 import pytest
 
+import config
+from ingestion.website.apify_client import ApifyAuthError, ApifyClient
 from ingestion.website.scraper import (
     canonicalize_url,
     generate_historical_record_id,
@@ -16,6 +18,8 @@ from ingestion.website.scraper import (
     is_in_reporting_window,
     build_sponsored_record,
     normalize_articles,
+    build_website_run_input,
+    process_website_item,
 )
 
 
@@ -101,3 +105,75 @@ def test_normalize_articles_deduplication():
     normalized = normalize_articles(raw_articles)
     assert len(normalized) == 1
     assert normalized[0]["record_id"].startswith("mothership_")
+
+
+def test_apify_task_ids_config():
+    assert len(config.WEBSITE_TASKS) == 9
+    expected_tasks = {
+        "MustShareNews": "IXc0ficj4uThrBowZ",
+        "CNA": "I7qAsUsYyqFWdBOGJ",
+        "RICE Media": "jgkftmj3hDbb5yMdm",
+        "Vulcan Post": "YxzEQWtFTXneM6sXf",
+        "Mothership": "4BHeBskW8JOoxF7YF",
+        "8days": "vQpzaO7koD1lxfaWC",
+        "AsiaOne": "VTIWQU5xhIia3D0xG",
+        "The Business Times": "RC1gMGda9XqvgsnKH",
+        "The Straits Times": "VmkYTRhKWXq0v4CIQ",
+    }
+    assert config.WEBSITE_TASKS == expected_tasks
+
+
+def test_build_website_run_input():
+    saved_input = {"maxItems": 100, "customData": {"existingKey": "value"}}
+    w_start = datetime(2026, 12, 14, 0, 0, 0, tzinfo=timezone.utc)
+    w_end = datetime(2026, 12, 21, 0, 0, 0, tzinfo=timezone.utc)
+
+    run_input = build_website_run_input(saved_input, w_start, w_end)
+    assert run_input["maxItems"] == 100
+    assert "customData" in run_input
+    custom = run_input["customData"]
+    assert custom["existingKey"] == "value"
+    assert "windowStart" in custom
+    assert "windowEnd" in custom
+    assert custom["windowTimezone"] == "Asia/Singapore"
+    assert custom["windowEndExclusive"] is True
+
+
+def test_process_website_item():
+    w_start = datetime(2026, 12, 14, 0, 0, 0, tzinfo=timezone.utc)
+    w_end = datetime(2026, 12, 21, 0, 0, 0, tzinfo=timezone.utc)
+
+    raw_item = {
+        "publisher": "channelnewsasia",
+        "url": "https://www.channelnewsasia.com/brand-studio/making-ai-work-6719911",
+        "title": "Making AI work takes more than technology",
+        "published_at": "2026-12-18T01:27:41Z",
+        "sponsors_raw": ["NCS", "NCS"],
+    }
+    record, reason = process_website_item(raw_item, "CNA", w_start, w_end)
+    assert reason is None
+    assert record is not None
+    assert record["publisher"] == "CNA"  # Normalized to canonical name
+    assert record["record_id"].startswith("cna_")
+    assert record["sponsors_raw"] == ["NCS"]
+    assert record["source_platform"] == ["website"]
+    assert record["content_type"] == "article"
+
+    # Out of window item should be rejected with 'outside_window'
+    old_item = {
+        "publisher": "CNA",
+        "url": "https://www.channelnewsasia.com/brand-studio/old-story",
+        "title": "Old Story",
+        "published_at": "2026-11-01T00:00:00Z",
+    }
+    rec_old, reason_old = process_website_item(old_item, "CNA", w_start, w_end)
+    assert rec_old is None
+    assert reason_old == "outside_window"
+
+
+def test_apify_client_zero_credential_leakage():
+    secret_token = "apify_api_SecretTokenDoNotLeak9999"
+    client = ApifyClient(token=secret_token)
+    sanitized = client._sanitize(f"Error occurred with token {secret_token} on request")
+    assert secret_token not in sanitized
+    assert "[REDACTED]" in sanitized

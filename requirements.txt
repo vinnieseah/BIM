@@ -13,8 +13,7 @@ pydantic>=2.0.0
 python-dateutil>=2.8.2
 pytz>=2023.3
 
-# Web Scraping & HTTP Clients
-beautifulsoup4>=4.12.0
+# HTTP Client & Apify REST API
 requests>=2.31.0
 httpx>=0.25.0
 
