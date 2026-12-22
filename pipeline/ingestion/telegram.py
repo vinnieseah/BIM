@@ -95,8 +95,13 @@ class WebTelegramMessage:
         self.reactions = None
 
 
+class TelegramAuthorizationError(RuntimeError):
+    """Raised when Telegram MTProto client is not authenticated or session is invalid."""
+    pass
+
+
 class TelegramIngestionClient:
-    """Telethon client wrapper with incremental collection, FloodWait handling, and live web fallback."""
+    """Telethon MTProto client wrapper with incremental collection and FloodWait handling."""
 
     def __init__(
         self,
@@ -203,12 +208,21 @@ class TelegramIngestionClient:
         min_id: int = 0,
         limit: int = 100,
     ) -> List[Any]:
-        """Fetches messages from a public Telegram channel with FloodWait backoff and web fallback."""
+        """
+        Fetches messages from a public Telegram channel using authenticated MTProto API.
+        Strictly requires an authorized Telethon session; does not silently fall back to web scraping.
+        """
         from telethon.errors import FloodWaitError
+
+        client = await self.get_client()
+        if not await client.is_user_authorized():
+            raise TelegramAuthorizationError(
+                f"Telethon session '{self.session_name}' is not authorized. "
+                "Authenticated MTProto is required. Please run 'python scripts/authenticate_telegram.py' to authenticate."
+            )
 
         messages = []
         try:
-            client = await self.get_client()
             entity = await client.get_entity(channel_username)
             async for message in client.iter_messages(entity, min_id=min_id, limit=limit):
                 messages.append(message)
@@ -217,8 +231,8 @@ class TelegramIngestionClient:
             await asyncio.sleep(e.seconds)
             return await self.fetch_channel_messages(channel_username, min_id, limit)
         except Exception as e:
-            logger.info(f"Telethon direct fetch for {channel_username} failed ({e}); falling back to live web feed...")
-            messages = await asyncio.to_thread(self.fetch_web_channel_messages, channel_username, min_id, limit)
+            logger.error(f"Telethon MTProto fetch failed for {channel_username}: {e}")
+            raise
 
         return messages
 
