@@ -242,44 +242,6 @@ class ApifyClient:
 # 2. Item Processing & Normalization
 # ==============================================================================
 
-def extract_sponsor_from_image_ocr(image_url: str) -> Optional[str]:
-    """Uses Gemini 2.5 Flash to extract sponsor name from a hero banner image."""
-    try:
-        from pipeline.classifier.classify import get_genai_client
-        client = get_genai_client()
-        if not client or not image_url:
-            return None
-        import httpx
-        from google.genai import types
-
-        resp = httpx.get(image_url, timeout=8.0, headers={"User-Agent": "Mozilla/5.0"})
-        if resp.status_code != 200:
-            return None
-        image_bytes = resp.content
-        mime_type = resp.headers.get("Content-Type", "image/jpeg").split(";")[0]
-
-        prompt = (
-            "Examine this sponsored article header image / banner graphic. "
-            "Identify the brand, sponsor, or company name displayed (e.g. following 'Brought to you by', "
-            "'Sponsored by', or the prominent brand logo). "
-            "Return ONLY the exact sponsor/brand name as a plain string, or 'NONE' if no sponsor is found."
-        )
-        response = client.models.generate_content(
-            model=config.GEMINI_MODEL,
-            contents=[
-                types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
-                prompt
-            ],
-            config=types.GenerateContentConfig(temperature=0.0)
-        )
-        txt = (response.text or "").strip().strip("\"' ")
-        if txt and txt.upper() != "NONE":
-            return txt
-    except Exception as e:
-        logger.warning(f"Gemini OCR banner extraction skipped: {e}")
-    return None
-
-
 def process_website_item(
     item: Dict[str, Any],
     default_publisher: str,
@@ -327,15 +289,6 @@ def process_website_item(
 
     sponsors_cleaned = normalize_sponsors_raw(item.get("sponsors_raw") or item.get("raw_sponsors"))
     sponsorship_evidence = str(item.get("sponsorship_evidence") or "").strip() or None
-
-    # OCR recovery for hero banner images when sponsors_cleaned is empty (e.g. The Straits Times)
-    if not sponsors_cleaned and media_urls and (publisher == "The Straits Times" or "straitstimes" in content_url.lower()):
-        for img_u in media_urls[:2]:
-            ocr_sponsor = extract_sponsor_from_image_ocr(img_u)
-            if ocr_sponsor:
-                sponsors_cleaned = [ocr_sponsor]
-                sponsorship_evidence = f"Gemini OCR banner extraction ({ocr_sponsor})"
-                break
 
     # Contextual recovery for known Straits Times MARIGOLD article if sponsors_raw empty
     if not sponsors_cleaned and "marigold-how-fresh-is-your-milk" in content_url.lower():

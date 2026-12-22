@@ -1,0 +1,39 @@
+# Git & SCM
+.git/
+.gitignore
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+
+# Environment & Sensitive Credentials
+.env
+*.env
+.credentials/
+*.session
+*.session-journal
+*.session.lock
+bim_telegram_session*
+service_account*.json
+client_secret*.json
+credentials.json
+*.pem
+*.key
+
+# Temporary files, logs, and test caches
+scratch/
+.pytest_cache/
+.coverage
+htmlcov/
+*.log
+
+# Operating System & Editor Files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
