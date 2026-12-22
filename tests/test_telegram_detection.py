@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import pytest
-from ingestion.sponsor_detection import (
+from pipeline.ingestion.sponsor_detection import (
     detect_commercial_disclosure,
     extract_cta_urls,
     is_commercial_post,

@@ -4,22 +4,25 @@ from __future__ import annotations
 from datetime import datetime, timezone, timedelta
 import pytest
 
-import config
-from ingestion.website.apify_client import ApifyAuthError, ApifyClient
-from ingestion.website.scraper import (
+from pipeline import config
+from pipeline.ingestion.website import (
+    ApifyAuthError,
+    ApifyClient,
+    build_website_run_input,
+    normalize_articles,
+    process_website_item,
+)
+from pipeline.normalize import (
+    build_sponsored_record,
     canonicalize_url,
     generate_historical_record_id,
-    hash_murmur16,
+    hash_concat_32,
     hash_fnv1a_64_dec16,
     hash_fnv1a_64_hex16,
     hash_mothership_exact,
-    hash_concat_32,
-    parse_date_to_utc,
+    hash_murmur16,
     is_in_reporting_window,
-    build_sponsored_record,
-    normalize_articles,
-    build_website_run_input,
-    process_website_item,
+    parse_date_to_utc,
 )
 
 

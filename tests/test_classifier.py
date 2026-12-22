@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pandas as pd
 import pytest
-from classifier.classifier import (
+from pipeline.classifier.classify import (
     SponsorDictionary,
     clean_safe_exact,
     classify_sponsor,
@@ -96,7 +96,7 @@ def test_fuzzy_candidate_with_ai_verification(mock_dictionary, monkeypatch):
             "reasoning": "Context confirms Starbucks Coffee shop promotional deal.",
         }
 
-    monkeypatch.setattr("classifier.classifier.verify_candidate_match", mock_verify)
+    monkeypatch.setattr("pipeline.classifier.classify.verify_candidate_match", mock_verify)
     res = classify_sponsor(
         "Starbucks Coff",
         mock_dictionary,
@@ -112,7 +112,7 @@ def test_fuzzy_candidate_with_ai_verification(mock_dictionary, monkeypatch):
 
 
 def test_canonical_publisher_normalization():
-    from config import normalize_publisher
+    from pipeline.config import normalize_publisher
     assert normalize_publisher("mothershipsg") == "Mothership"
     assert normalize_publisher("BizTimes") == "The Business Times"
     assert normalize_publisher("the straits times") == "The Straits Times"

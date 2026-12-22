@@ -1,15 +1,36 @@
-# Root gitignore
-.credentials/
-.pytest_cache/
+# Byte-compiled / optimized / DLL files
 __pycache__/
+*.py[cod]
+*$py.class
 *.pyc
-*.pyo
-*.pyd
-*.log
-.DS_Store
-Thumbs.db
+
+# Environment & Credentials
 .env
 *.env
-
+.credentials/
 *.session
 *.session-journal
+*.session.lock
+bim_telegram_session*
+service_account*.json
+client_secret*.json
+credentials.json
+*.pem
+*.key
+
+# Testing & Caching
+.pytest_cache/
+.coverage
+htmlcov/
+*.log
+
+# Operating System
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor & IDE
+.vscode/
+.idea/
+*.swp
+*.swo

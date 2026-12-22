@@ -1,9 +1,9 @@
 """Unit tests for pipeline configuration, CLI flags, and orchestration entry points."""
 from __future__ import annotations
 
-import config
+from pipeline import config
 import pytest
-from main import parse_args
+from pipeline.main import parse_args
 
 
 def test_config_publishers_and_channels():

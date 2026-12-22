@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone, timedelta
 import pytest
-from tracking.metrics_tracker import (
+from pipeline.tracking.telegram import (
     calculate_checkpoint_status,
     build_metric_observation,
     track_metrics_for_posts,
