@@ -98,7 +98,7 @@ def cluster_campaigns_and_packages(
         key=lambda r: str(r.get("published_at") or ""),
     )
 
-    # Group by resolved sponsor (from industry_output) or fallback to sponsors_raw
+    # Group by resolved sponsor (from sponsors table) or fallback to sponsors_raw
     sponsor_groups: Dict[str, List[Dict[str, Any]]] = {}
     for r in sorted_recs:
         sp = r.get("resolved_sponsor") or (r.get("sponsors_raw")[0] if r.get("sponsors_raw") else None)

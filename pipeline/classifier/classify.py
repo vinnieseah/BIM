@@ -562,7 +562,7 @@ def classify_record(
     ai_fallback: bool = True,
     processed_at: Optional[datetime] = None,
 ) -> List[Dict[str, Any]]:
-    """Classifies a single sponsored content record into one or more industry_output items."""
+    """Classifies a single sponsored content record into one or more industry classification items."""
     ts = processed_at or datetime.now(timezone.utc)
     record_id = str(record.get("record_id") or "")
     title = str(record.get("title") or "")

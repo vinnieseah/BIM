@@ -270,14 +270,14 @@ def merge_industry_output(
             c.confidence_score,
             c.review_flag,
             c.method,
-            TIMESTAMP(c.processed_at) AS processed_at,
-            c.resolution_status
+            c.resolution_status,
+            TIMESTAMP(c.processed_at) AS processed_at
           FROM UNNEST(classifications) c
         ) AS classifications
       FROM UNNEST(@records)
     ) AS S
     ON T.record_id = S.record_id
-    WHEN MATCHED AND NOT (T.review_status = 'Completed' OR T.method LIKE '%Manual%' OR T.method LIKE '%HITL%') THEN
+    WHEN MATCHED AND NOT (COALESCE(T.review_status, '') = 'Completed' OR COALESCE(T.method, '') LIKE '%Manual%' OR COALESCE(T.method, '') LIKE '%HITL%') THEN
       UPDATE SET
         resolved_sponsor_id = S.resolved_sponsor_id,
         normalized_sponsor = S.normalized_sponsor,
@@ -320,8 +320,8 @@ def merge_industry_output(
                                     bigquery.ScalarQueryParameter("confidence_score", bigquery.enums.SqlTypeNames.FLOAT64, c["confidence_score"]),
                                     bigquery.ScalarQueryParameter("review_flag", bigquery.enums.SqlTypeNames.STRING, c["review_flag"]),
                                     bigquery.ScalarQueryParameter("method", bigquery.enums.SqlTypeNames.STRING, c["method"]),
-                                    bigquery.ScalarQueryParameter("processed_at", bigquery.enums.SqlTypeNames.STRING, c["processed_at"]),
                                     bigquery.ScalarQueryParameter("resolution_status", bigquery.enums.SqlTypeNames.STRING, c["resolution_status"]),
+                                    bigquery.ScalarQueryParameter("processed_at", bigquery.enums.SqlTypeNames.STRING, c["processed_at"]),
                                 )
                                 for c in r["classifications"]
                             ],

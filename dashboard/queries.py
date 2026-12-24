@@ -2132,7 +2132,7 @@ class BigQueryDataService:
         }
 
     def _build_explorer_where_clause(self, filters: Dict[str, Any], prefix: str = "ce_") -> tuple[str, List[bigquery.ScalarQueryParameter]]:
-        """Construct WHERE clause for explorer_base CTE over v_dashboard_content."""
+        """Construct WHERE clause for explorer_base CTE over PHYSICAL_DASHBOARD_CONTENT."""
         conditions = ["1=1"]
         params = []
 
@@ -2284,7 +2284,7 @@ class BigQueryDataService:
         return items
 
     def get_telegram_engagement_summary(self, filters: Dict[str, Any]) -> Dict[str, Any]:
-        """Aggregate market-wide or brand-specific Telegram engagement from v_dashboard_content + raw_ingestion.telegram_posts.
+        """Aggregate market-wide or brand-specific Telegram engagement from PHYSICAL_DASHBOARD_CONTENT + raw_ingestion.telegram_posts.
         Strict integrity: never fabricates, estimates, or backfills missing data."""
         tg_filters = dict(filters or {})
         where_sql, params = self._build_where_clause(tg_filters, prefix="tg_")
@@ -2602,7 +2602,7 @@ class BigQueryDataService:
         }
 
     def get_content_explorer(self, filters: Dict[str, Any], page: int = 1, limit: int = 50) -> Dict[str, Any]:
-        """Paginated, multi-filter search for Content Explorer querying live v_dashboard_content view."""
+        """Paginated, multi-filter search for Content Explorer querying live PHYSICAL_DASHBOARD_CONTENT subquery."""
         pre_conds = ["1=1"]
         pre_params = []
         if filters.get("start_date"):
