@@ -393,6 +393,11 @@ def merge_metrics(
       )
     """
 
+    reaction_breakdown_type = bigquery.StructQueryParameterType(
+        bigquery.ScalarQueryParameterType(bigquery.enums.SqlTypeNames.STRING, name="emoji"),
+        bigquery.ScalarQueryParameterType(bigquery.enums.SqlTypeNames.INT64, name="count"),
+    )
+
     job_config = bigquery.QueryJobConfig(
         query_parameters=[
             bigquery.ArrayQueryParameter(
@@ -414,7 +419,7 @@ def merge_metrics(
                         bigquery.ScalarQueryParameter("status", bigquery.enums.SqlTypeNames.STRING, str(o["status"])),
                         bigquery.ArrayQueryParameter(
                             "reaction_breakdown",
-                            bigquery.enums.SqlTypeNames.STRUCT,
+                            reaction_breakdown_type,
                             [
                                 bigquery.StructQueryParameter(
                                     None,
