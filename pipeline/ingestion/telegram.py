@@ -271,6 +271,20 @@ def ingest_telegram(
                         url=post_url,
                     )
 
+                    # Extract destination URLs from text, embedded hyperlinks, and inline buttons
+                    dest_urls = list(dict.fromkeys(re.findall(r'https?://[^\s<>"\'\)]+', t)))
+                    if getattr(m, "entities", None):
+                        for ent in m.entities:
+                            u = getattr(ent, "url", None)
+                            if u and u not in dest_urls:
+                                dest_urls.append(u)
+                    if getattr(m, "reply_markup", None) and getattr(m.reply_markup, "rows", None):
+                        for row in m.reply_markup.rows:
+                            for btn in getattr(row, "buttons", []):
+                                bu = getattr(btn, "url", None)
+                                if bu and bu not in dest_urls:
+                                    dest_urls.append(bu)
+
                     all_raw.append({
                         "channel": ch_clean,
                         "channel_id": getattr(m.peer_id, "channel_id", ch_clean) if hasattr(m, "peer_id") else ch_clean,
@@ -279,6 +293,7 @@ def ingest_telegram(
                         "post_url": post_url,
                         "text": t,
                         "published_at": m.date.isoformat() if getattr(m, "date", None) else None,
+                        "destination_urls": dest_urls,
                         "is_sponsored": is_sp,
                         "sponsors_raw": raw_sponsors,
                         "sponsorship_evidence": evidence or ("Commercial disclosure detected" if is_sp else None),

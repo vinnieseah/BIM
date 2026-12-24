@@ -20,7 +20,11 @@ from typing import Any, Dict, List, Optional
 from pipeline import config
 from pipeline.classifier.campaigns import run_campaign_clustering
 from pipeline.classifier.classify import classify_pending
-from pipeline.database import get_bigquery_client, log_operation_event
+from pipeline.database import (
+    get_bigquery_client,
+    log_operation_event,
+    reconcile_telegram_article_links,
+)
 from pipeline.ingestion.telegram import ingest_telegram, process_raw_posts
 from pipeline.ingestion.website import ingest_website
 from pipeline.tracking.telegram import track_telegram_metrics
@@ -212,6 +216,8 @@ def main() -> int:
                 save=save,
             )
             total_website = len(website_records)
+            if save:
+                reconcile_telegram_article_links()
 
         # 2. Telegram Ingestion
         if args.mode in ("all", "weekly", "telegram"):

@@ -651,11 +651,43 @@ def merge_raw_telegram_posts(
 
     return affected
 
-    query_job = bq.query(merge_sql, job_config=job_config)
-    query_job.result()
-    affected = query_job.num_dml_affected_rows or len(posts)
-    logger.info(f"Merged {affected} raw Telegram posts into {target_table}.")
-    return affected
+
+def reconcile_telegram_article_links(
+    client: Optional[bigquery.Client] = None,
+) -> int:
+    """
+    Reconciles Telegram posts with matching website advertorial placements in branded_content.sponsors
+    based on matching destination URLs. Keeps article relationships exclusively in telegram_posts.linked_article_ids.
+    """
+    bq = client or get_bigquery_client()
+    update_sql = f"""
+    UPDATE `{config.GCP_PROJECT}.{config.BQ_RAW_DATASET}.{config.BQ_TELEGRAM_POSTS_TABLE}` p
+    SET linked_article_ids = ARRAY(
+      SELECT DISTINCT s.record_id
+      FROM `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_SPONSORS_TABLE}` s
+      WHERE s.source_platform = 'website'
+        AND s.content_url IN UNNEST(p.destination_urls)
+    ),
+    updated_at = CURRENT_TIMESTAMP()
+    WHERE ARRAY_LENGTH(p.destination_urls) > 0
+      AND EXISTS (
+        SELECT 1
+        FROM `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_SPONSORS_TABLE}` s
+        WHERE s.source_platform = 'website'
+          AND s.content_url IN UNNEST(p.destination_urls)
+          AND NOT s.record_id IN UNNEST(p.linked_article_ids)
+      )
+    """
+    try:
+        job = bq.query(update_sql)
+        job.result()
+        affected = job.num_dml_affected_rows or 0
+        if affected > 0:
+            logger.info(f"Reconciled {affected} Telegram posts with linked website article IDs.")
+        return affected
+    except Exception as e:
+        logger.warning(f"Telegram article link reconciliation skipped or failed: {e}")
+        return 0
 
 
 def fetch_telegram_channel_cursors(

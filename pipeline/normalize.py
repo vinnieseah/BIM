@@ -68,12 +68,15 @@ CHANNEL_SOURCE_IDS: Dict[str, str] = {
     "mothershipsg": "1123464890",
     "biztimes": "1194346770",
     "thebusiness times": "1194346770",
+    "thebusinesstimes": "1194346770",
     "vulcanpost": "1145904591",
     "eight_days": "1462445864",
+    "eightdayssg": "1462445864",
     "mustsharenews": "1339875051",
     "thestraitstimes": "1078243199",
     "asiaonecom": "1246406601",
     "ricemedia": "1286394806",
+    "cnalatest": "1395859122",
 }
 
 

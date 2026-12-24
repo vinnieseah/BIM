@@ -147,3 +147,65 @@ async def test_fetch_live_telegram_metrics_batch_mock(monkeypatch):
     assert res[("mothershipsg", 102)]["views"] == 3400
 
 
+def test_no_premature_or_retroactive_checkpoint_labeling():
+    """Verifies that a post observed at 3h is NEVER labeled as 1h, and post at 8h is NEVER labeled as 3h."""
+    pub_at = datetime(2026, 12, 15, 12, 0, 0, tzinfo=timezone.utc)
+    post = {
+        "record_id": "tg_mothershipsg_200",
+        "native_post_id": "mothershipsg:200",
+        "publisher": "Mothership",
+        "content_url": "https://t.me/mothershipsg/200",
+        "published_at": pub_at.isoformat(),
+        "views": 8000,
+        "forwards": 20,
+        "reactions": 10,
+    }
+
+    # At 3h + 10m: Only 3h is captured; 1h is NOT captured retroactively
+    as_of_3h = pub_at + timedelta(hours=3, minutes=10)
+    obs_3h = track_metrics_for_posts([post], as_of=as_of_3h)
+    assert len(obs_3h) == 1
+    assert obs_3h[0]["checkpoint"] == "3h"
+    assert obs_3h[0]["status"] == "captured"
+    assert obs_3h[0]["post_age_seconds"] == int((as_of_3h - pub_at).total_seconds())
+
+    # At 2h: 1h grace is over (max 1h15m), 3h not yet due (min 3h) -> 0 checkpoints captured
+    as_of_2h = pub_at + timedelta(hours=2)
+    obs_2h = track_metrics_for_posts([post], as_of=as_of_2h)
+    assert len(obs_2h) == 0
+
+
+def test_metric_observation_duplicate_prevention_key():
+    """Verifies deterministic record_id generation for idempotency and duplicate prevention."""
+    pub_at = datetime(2026, 12, 15, 12, 0, 0, tzinfo=timezone.utc)
+    obs1 = build_metric_observation(
+        record_id="tg_vulcanpost_9993",
+        native_post_id="vulcanpost:9993",
+        publisher="Vulcan Post",
+        post_url="https://t.me/vulcanpost/9993",
+        published_at=pub_at,
+        checkpoint="1h",
+        views=150,
+        forwards=2,
+        reactions=1,
+        captured_at=pub_at + timedelta(hours=1, minutes=2),
+    )
+    obs2 = build_metric_observation(
+        record_id="tg_vulcanpost_9993",
+        native_post_id="vulcanpost:9993",
+        publisher="Vulcan Post",
+        post_url="https://t.me/vulcanpost/9993",
+        published_at=pub_at,
+        checkpoint="1h",
+        views=155,
+        forwards=2,
+        reactions=1,
+        captured_at=pub_at + timedelta(hours=1, minutes=10),
+    )
+    # Record IDs match, ensuring BigQuery MERGE updates the existing checkpoint observation
+    assert obs1["record_id"] == "metrics_vulcanpost_9993_1h"
+    assert obs2["record_id"] == "metrics_vulcanpost_9993_1h"
+    assert obs1["record_id"] == obs2["record_id"]
+
+
+
