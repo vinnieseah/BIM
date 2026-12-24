@@ -208,22 +208,10 @@ def run_campaign_clustering(save: bool = True, lookback_days: int = 30) -> int:
     """
     bq = get_bigquery_client()
     query = f"""
-    WITH io_dedup AS (
-      SELECT
-        record_id,
-        COALESCE(
-          ARRAY_AGG(resolved_sponsor_id IGNORE NULLS ORDER BY processed_at DESC)[SAFE_OFFSET(0)],
-          ARRAY_AGG(normalized_sponsor IGNORE NULLS ORDER BY processed_at DESC)[SAFE_OFFSET(0)]
-        ) AS sponsor
-      FROM `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_INDUSTRY_OUTPUT_TABLE}`
-      GROUP BY record_id
-    )
     SELECT s.record_id, s.publisher, s.source_platform, s.content_type, s.content_url,
            s.title, s.published_at, s.sponsors_raw, s.campaign_id, s.package_id,
-           COALESCE(io.sponsor, (SELECT val FROM UNNEST(s.sponsors_raw) val LIMIT 1)) AS resolved_sponsor
+           COALESCE(s.resolved_sponsor_id, s.normalized_sponsor, (SELECT val FROM UNNEST(s.sponsors_raw) val LIMIT 1)) AS resolved_sponsor
     FROM `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_SPONSORS_TABLE}` s
-    LEFT JOIN io_dedup io
-      ON s.record_id = io.record_id
     WHERE s.published_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {lookback_days} DAY)
       AND s.deleted_at IS NULL
     ORDER BY s.published_at

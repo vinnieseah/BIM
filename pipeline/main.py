@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional
 from pipeline import config
 from pipeline.classifier.campaigns import run_campaign_clustering
 from pipeline.classifier.classify import classify_pending
-from pipeline.database import get_bigquery_client
+from pipeline.database import get_bigquery_client, log_operation_event
 from pipeline.ingestion.telegram import ingest_telegram, process_raw_posts
 from pipeline.ingestion.website import ingest_website
 from pipeline.tracking.telegram import track_telegram_metrics
@@ -257,10 +257,32 @@ def main() -> int:
         logger.info(f"  Campaigns/Packages Clustered: {total_campaigns}")
         logger.info(f"  Metrics Observations Saved  : {total_metrics}")
         logger.info("=" * 60)
+
+        if save:
+            log_operation_event(
+                event_type="ingestion_run",
+                status="SUCCESS",
+                actor="pipeline",
+                details={
+                    "mode": args.mode,
+                    "website_stats": {"added": total_website},
+                    "telegram_stats": {"added": total_telegram},
+                    "classified": total_classified,
+                    "campaigns": total_campaigns,
+                    "metrics": total_metrics,
+                },
+            )
         return 0
 
     except Exception as e:
         logger.exception(f"Pipeline execution failed: {e}")
+        if save:
+            log_operation_event(
+                event_type="ingestion_run",
+                status="FAILED",
+                actor="pipeline",
+                details={"mode": args.mode, "error_message": str(e)},
+            )
         return 1
 
 

@@ -19,7 +19,7 @@ flowchart TD
     subgraph Intelligence["Classification & Metrics Intelligence"]
         BQ_SPONSORS -->|Pending Records| CLASS["Unified Classifier Engine<br/>Tier 1: Safe Exact Match (1.0)<br/>Tier 2: Candidate Stripped Single Match (0.95)<br/>Tier 3: RapidFuzz Match >= 85 + AI Context (0.90)<br/>Tier 4: Gemini 2.5 Flash Grounded Entity (0.85)<br/>Tier 5: HITL Review (Resolve)"]
         DICT[("BigQuery:<br/>branded_content.dictionary<br/>(asia-southeast1)")] --> CLASS
-        CLASS -->|Atomic MERGE| BQ_IO[("BigQuery: branded_content.industry_output<br/>(asia-southeast1)")]
+        CLASS -->|Atomic MERGE| BQ_SPONSORS
 
         BQ_SPONSORS -->|Due Posts| TRACK["Telegram Metrics Tracker<br/>Checkpoints: 1h, 3h, 8h, 24h, 48h<br/>Views, Forwards, Reactions"]
         TRACK -->|Atomic MERGE| BQ_METRICS[("BigQuery: raw_ingestion.telegram_metrics<br/>Clustered: channel, checkpoint (US)")]
@@ -30,7 +30,6 @@ flowchart TD
 
     subgraph Presentation["Analytics & Presentation"]
         BQ_SPONSORS --> DASH["BIM Fast Unified Dashboard<br/>FastAPI + Direct BigQuery Service"]
-        BQ_IO --> DASH
         DICT --> DASH
         BQ_METRICS --> DASH
     end
@@ -110,18 +109,16 @@ python -m pipeline.main --mode=audit-telegram --start-date=2026-01-01 --end-date
 
 ## 4. BigQuery Physical Data Model
 
-The database architecture consists of **five core tables** and **two operational tables** across two datasets (`branded_content` in `asia-southeast1` and `raw_ingestion` in `US`). All legacy views (`v_dashboard_content`, `v_sponsored_performance`, `sponsored_post_metrics`) have been retired; all services query the physical tables directly:
+The database architecture consists strictly of **five physical tables** across two datasets (`branded_content` in `asia-southeast1` and `raw_ingestion` in `US`). All views, materialized views, staging tables, and separate classification/audit tables (`industry_output`, `ingestion_runs`, `resolution_audit_log`, `v_dashboard_content`) have been eliminated:
 
-### Core Serving & Intelligence Tables
-1. **`branded_content.sponsors`** (`asia-southeast1`): Master unified sponsored placements table for website and Telegram, partitioned by `DATE(published_at)` and clustered on `(publisher, review_status)`.
-2. **`branded_content.industry_output`** (`asia-southeast1`): Authoritative classification outcomes, 22-industry taxonomy, confidence scores, and analyst review flags (`No Review` / `Resolve`).
-3. **`branded_content.dictionary`** (`asia-southeast1`): Authoritative sponsor identities, aliases, combined token pool, parent brand relationships, and verification status.
-4. **`raw_ingestion.telegram_posts`** (`US`): Master raw Telegram messages partitioned by `DATE(published_at)` and clustered by `(channel, is_sponsored)`.
-5. **`raw_ingestion.telegram_metrics`** (`US`): Checkpoint observation metrics (1h, 3h, 8h, 24h, 48h) partitioned by `DATE(captured_at)` and clustered by `(channel, checkpoint)`.
+### branded_content (asia-southeast1)
+1. **`sponsors`**: Master unified sponsored placements table for website and Telegram, containing sponsorship evidence, resolved sponsor identities, 22-category industry classifications, review flags, campaign IDs, package IDs, and a `classifications` STRUCT array preserving multi-sponsor placements. Partitioned by `DATE(published_at)` and clustered on `(publisher, review_status)`.
+2. **`dictionary`**: Authoritative sponsor identities, aliases, combined token pool, corporate hierarchy (parent_ids), entity types, and verification status. Clustered on `(sponsor_id, primary_industry)`.
 
-### Operational & Audit Tables
-6. **`raw_ingestion.ingestion_runs`** (`US`): Pipeline run metadata, per-publisher statistics, Apify run mappings, and execution telemetry.
-7. **`raw_ingestion.resolution_audit_log`** (`US`): Complete audit trail for human-in-the-loop resolutions, sponsor dictionary edits, and soft deletions.
+### raw_ingestion (US)
+3. **`telegram_posts`**: Master raw Telegram messages partitioned by `DATE(published_at)` and clustered by `(channel, is_sponsored)`.
+4. **`telegram_metrics`**: Checkpoint observation metrics (1h, 3h, 8h, 24h, 48h) partitioned by `DATE(captured_at)` and clustered by `(channel, checkpoint)`.
+5. **`operations_log`**: Unified operational events, pipeline executions, Apify run telemetry, human-in-the-loop review actions, and dictionary audit trail. Partitioned by `DATE(timestamp)` and clustered by `(event_type, status)`.
 
 ---
 

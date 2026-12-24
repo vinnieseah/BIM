@@ -8,7 +8,9 @@ Provides high-performance, non-destructive BigQuery operations:
 """
 from __future__ import annotations
 
+import json
 import logging
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -187,18 +189,69 @@ def merge_industry_output(
     outputs: List[Dict[str, Any]],
     client: Optional[bigquery.Client] = None,
 ) -> int:
-    """Merges classification output rows into branded_content.industry_output."""
+    """
+    Merges classification outputs directly into branded_content.sponsors,
+    consolidating single and multi-sponsor classification metadata.
+    """
     if not outputs:
         return 0
 
-    bq = client or get_bigquery_client()
-    target_table = f"`{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_INDUSTRY_OUTPUT_TABLE}`"
+    bq = client or get_bigquery_client(location="asia-southeast1")
+    target_table = f"`{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_SPONSORS_TABLE}`"
+
+    # Group classification outputs by record_id to support multi-sponsor placements
+    by_record: Dict[str, List[Dict[str, Any]]] = {}
+    for o in outputs:
+        rec_id = str(o.get("record_id") or "")
+        if rec_id:
+            by_record.setdefault(rec_id, []).append(o)
+
+    records_to_merge = []
+    for rec_id, group in by_record.items():
+        primary = group[0]
+        p_at = primary.get("processed_at")
+        if isinstance(p_at, datetime):
+            p_at_str = p_at.isoformat()
+        else:
+            p_at_str = str(p_at) if p_at else datetime.now(timezone.utc).isoformat()
+
+        struct_items = []
+        for item in group:
+            it_at = item.get("processed_at")
+            if isinstance(it_at, datetime):
+                it_at_str = it_at.isoformat()
+            else:
+                it_at_str = str(it_at) if it_at else p_at_str
+
+            struct_items.append({
+                "output_id": str(item.get("output_id") or uuid.uuid4()),
+                "resolved_sponsor_id": item.get("resolved_sponsor_id"),
+                "normalized_sponsor": str(item.get("normalized_sponsor") or ""),
+                "final_industry": item.get("final_industry"),
+                "confidence_score": float(item.get("confidence_score") or 0.0),
+                "review_flag": str(item.get("review_flag") or "Resolve"),
+                "method": str(item.get("method") or ""),
+                "processed_at": it_at_str,
+                "resolution_status": str(item.get("resolution_status") or "resolved" if item.get("resolved_sponsor_id") else "pending"),
+            })
+
+        records_to_merge.append({
+            "record_id": rec_id,
+            "resolved_sponsor_id": primary.get("resolved_sponsor_id"),
+            "normalized_sponsor": primary.get("normalized_sponsor"),
+            "final_industry": primary.get("final_industry"),
+            "confidence_score": float(primary.get("confidence_score") or 0.0),
+            "review_flag": str(primary.get("review_flag") or "Resolve"),
+            "method": str(primary.get("method") or ""),
+            "resolution_status": str(primary.get("resolution_status") or "resolved" if primary.get("resolved_sponsor_id") else "pending"),
+            "processed_at": p_at_str,
+            "classifications": struct_items,
+        })
 
     merge_sql = f"""
     MERGE INTO {target_table} AS T
     USING (
       SELECT
-        output_id,
         record_id,
         resolved_sponsor_id,
         normalized_sponsor,
@@ -206,52 +259,75 @@ def merge_industry_output(
         confidence_score,
         review_flag,
         method,
-        TIMESTAMP(processed_at) AS processed_at
-      FROM UNNEST(@outputs)
+        resolution_status,
+        TIMESTAMP(processed_at) AS classified_at,
+        ARRAY(
+          SELECT AS STRUCT
+            c.output_id,
+            c.resolved_sponsor_id,
+            c.normalized_sponsor,
+            c.final_industry,
+            c.confidence_score,
+            c.review_flag,
+            c.method,
+            TIMESTAMP(c.processed_at) AS processed_at,
+            c.resolution_status
+          FROM UNNEST(classifications) c
+        ) AS classifications
+      FROM UNNEST(@records)
     ) AS S
-    ON T.output_id = S.output_id OR (T.record_id = S.record_id AND T.normalized_sponsor = S.normalized_sponsor)
-    WHEN MATCHED AND NOT (T.review_flag = 'Verified' OR T.method LIKE '%Manual%' OR T.method LIKE '%HITL%') THEN
+    ON T.record_id = S.record_id
+    WHEN MATCHED AND NOT (T.review_status = 'Completed' OR T.method LIKE '%Manual%' OR T.method LIKE '%HITL%') THEN
       UPDATE SET
         resolved_sponsor_id = S.resolved_sponsor_id,
+        normalized_sponsor = S.normalized_sponsor,
         final_industry = S.final_industry,
         confidence_score = S.confidence_score,
         review_flag = S.review_flag,
         method = S.method,
-        processed_at = S.processed_at
-    WHEN NOT MATCHED THEN
-      INSERT (
-        output_id, record_id, resolved_sponsor_id, normalized_sponsor,
-        final_industry, confidence_score, review_flag, method, processed_at
-      )
-      VALUES (
-        S.output_id, S.record_id, S.resolved_sponsor_id, S.normalized_sponsor,
-        S.final_industry, S.confidence_score, S.review_flag, S.method, S.processed_at
-      )
+        resolution_status = S.resolution_status,
+        classified_at = S.classified_at,
+        classifications = S.classifications
     """
 
     job_config = bigquery.QueryJobConfig(
         query_parameters=[
             bigquery.ArrayQueryParameter(
-                "outputs",
+                "records",
                 bigquery.enums.SqlTypeNames.STRUCT,
                 [
                     bigquery.StructQueryParameter(
                         None,
-                        bigquery.ScalarQueryParameter("output_id", bigquery.enums.SqlTypeNames.STRING, str(o.get("output_id"))),
-                        bigquery.ScalarQueryParameter("record_id", bigquery.enums.SqlTypeNames.STRING, str(o.get("record_id"))),
-                        bigquery.ScalarQueryParameter("resolved_sponsor_id", bigquery.enums.SqlTypeNames.STRING, o.get("resolved_sponsor_id")),
-                        bigquery.ScalarQueryParameter("normalized_sponsor", bigquery.enums.SqlTypeNames.STRING, o.get("normalized_sponsor")),
-                        bigquery.ScalarQueryParameter("final_industry", bigquery.enums.SqlTypeNames.STRING, o.get("final_industry")),
-                        bigquery.ScalarQueryParameter("confidence_score", bigquery.enums.SqlTypeNames.FLOAT64, float(o.get("confidence_score") or 0.0)),
-                        bigquery.ScalarQueryParameter("review_flag", bigquery.enums.SqlTypeNames.STRING, o.get("review_flag", "Resolve")),
-                        bigquery.ScalarQueryParameter("method", bigquery.enums.SqlTypeNames.STRING, o.get("method")),
-                        bigquery.ScalarQueryParameter(
-                            "processed_at",
-                            bigquery.enums.SqlTypeNames.STRING,
-                            o.get("processed_at").isoformat() if isinstance(o.get("processed_at"), datetime) else str(o.get("processed_at")),
+                        bigquery.ScalarQueryParameter("record_id", bigquery.enums.SqlTypeNames.STRING, r["record_id"]),
+                        bigquery.ScalarQueryParameter("resolved_sponsor_id", bigquery.enums.SqlTypeNames.STRING, r["resolved_sponsor_id"]),
+                        bigquery.ScalarQueryParameter("normalized_sponsor", bigquery.enums.SqlTypeNames.STRING, r["normalized_sponsor"]),
+                        bigquery.ScalarQueryParameter("final_industry", bigquery.enums.SqlTypeNames.STRING, r["final_industry"]),
+                        bigquery.ScalarQueryParameter("confidence_score", bigquery.enums.SqlTypeNames.FLOAT64, r["confidence_score"]),
+                        bigquery.ScalarQueryParameter("review_flag", bigquery.enums.SqlTypeNames.STRING, r["review_flag"]),
+                        bigquery.ScalarQueryParameter("method", bigquery.enums.SqlTypeNames.STRING, r["method"]),
+                        bigquery.ScalarQueryParameter("resolution_status", bigquery.enums.SqlTypeNames.STRING, r["resolution_status"]),
+                        bigquery.ScalarQueryParameter("processed_at", bigquery.enums.SqlTypeNames.STRING, r["processed_at"]),
+                        bigquery.ArrayQueryParameter(
+                            "classifications",
+                            bigquery.enums.SqlTypeNames.STRUCT,
+                            [
+                                bigquery.StructQueryParameter(
+                                    None,
+                                    bigquery.ScalarQueryParameter("output_id", bigquery.enums.SqlTypeNames.STRING, c["output_id"]),
+                                    bigquery.ScalarQueryParameter("resolved_sponsor_id", bigquery.enums.SqlTypeNames.STRING, c["resolved_sponsor_id"]),
+                                    bigquery.ScalarQueryParameter("normalized_sponsor", bigquery.enums.SqlTypeNames.STRING, c["normalized_sponsor"]),
+                                    bigquery.ScalarQueryParameter("final_industry", bigquery.enums.SqlTypeNames.STRING, c["final_industry"]),
+                                    bigquery.ScalarQueryParameter("confidence_score", bigquery.enums.SqlTypeNames.FLOAT64, c["confidence_score"]),
+                                    bigquery.ScalarQueryParameter("review_flag", bigquery.enums.SqlTypeNames.STRING, c["review_flag"]),
+                                    bigquery.ScalarQueryParameter("method", bigquery.enums.SqlTypeNames.STRING, c["method"]),
+                                    bigquery.ScalarQueryParameter("processed_at", bigquery.enums.SqlTypeNames.STRING, c["processed_at"]),
+                                    bigquery.ScalarQueryParameter("resolution_status", bigquery.enums.SqlTypeNames.STRING, c["resolution_status"]),
+                                )
+                                for c in r["classifications"]
+                            ],
                         ),
                     )
-                    for o in outputs
+                    for r in records_to_merge
                 ],
             )
         ]
@@ -259,8 +335,8 @@ def merge_industry_output(
 
     query_job = bq.query(merge_sql, job_config=job_config)
     query_job.result()
-    affected = query_job.num_dml_affected_rows or len(outputs)
-    logger.info(f"Merged {affected} classification outputs into {target_table}.")
+    affected = query_job.num_dml_affected_rows or len(records_to_merge)
+    logger.info(f"Merged {affected} classification outputs directly into {target_table}.")
     return affected
 
 
@@ -397,9 +473,7 @@ def fetch_pending_classifications(
     SELECT s.record_id, s.publisher, s.source_platform, s.title, s.content_text,
            s.content_url, s.sponsors_raw, s.published_at, s.sponsorship_evidence
     FROM `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_SPONSORS_TABLE}` s
-    LEFT JOIN `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_INDUSTRY_OUTPUT_TABLE}` io
-      ON s.record_id = io.record_id
-    WHERE io.record_id IS NULL
+    WHERE s.final_industry IS NULL
       AND s.deleted_at IS NULL
     ORDER BY s.published_at DESC
     LIMIT {limit}
@@ -614,4 +688,42 @@ def fetch_telegram_channel_cursors(
     except Exception as e:
         logger.warning(f"Could not fetch telegram channel cursors from BigQuery: {e}")
     return cursors
+
+
+def log_operation_event(
+    event_type: str,
+    status: str = "SUCCESS",
+    actor: str = "pipeline",
+    target_id: Optional[str] = None,
+    affected_record_ids: Optional[List[str]] = None,
+    details: Optional[Dict[str, Any]] = None,
+    client: Optional[bigquery.Client] = None,
+) -> None:
+    """Logs an operational event to raw_ingestion.operations_log."""
+    try:
+        bq = client or get_bigquery_client(location="US")
+        table = f"`{config.GCP_PROJECT}.{config.BQ_RAW_DATASET}.{config.BQ_OPERATIONS_LOG_TABLE}`"
+        event_id = str(uuid.uuid4())
+        now_iso = datetime.now(timezone.utc).isoformat()
+        insert_sql = f"""
+        INSERT INTO {table}
+        (event_id, event_type, actor, status, target_id, affected_record_ids, details, timestamp)
+        VALUES (@event_id, @event_type, @actor, @status, @target_id, @affected_record_ids, SAFE.PARSE_JSON(@details), TIMESTAMP(@timestamp))
+        """
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter("event_id", "STRING", event_id),
+                bigquery.ScalarQueryParameter("event_type", "STRING", event_type),
+                bigquery.ScalarQueryParameter("actor", "STRING", actor),
+                bigquery.ScalarQueryParameter("status", "STRING", status),
+                bigquery.ScalarQueryParameter("target_id", "STRING", target_id or ""),
+                bigquery.ArrayQueryParameter("affected_record_ids", "STRING", affected_record_ids or []),
+                bigquery.ScalarQueryParameter("details", "STRING", json.dumps(details or {}, default=str)),
+                bigquery.ScalarQueryParameter("timestamp", "STRING", now_iso),
+            ]
+        )
+        bq.query(insert_sql, job_config=job_config).result()
+    except Exception as e:
+        logger.warning(f"Could not log operational event to operations_log: {e}")
+
 

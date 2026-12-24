@@ -1,5 +1,5 @@
 -- ==============================================================================
--- BIM V3.0 BigQuery Production Schema Definitions
+-- BIM V3.0 BigQuery Production Schema Definitions (Consolidated 5 Physical Tables)
 -- Datasets:
 --   - asiaone-generative-ai.raw_ingestion (Location: US)
 --   - asiaone-generative-ai.branded_content (Location: asia-southeast1)
@@ -13,25 +13,25 @@
 CREATE TABLE IF NOT EXISTS `asiaone-generative-ai.raw_ingestion.telegram_posts` (
   post_id STRING NOT NULL OPTIONS(description="Unique deterministic identifier (telegram_{channel_id}_{message_id})"),
   channel STRING OPTIONS(description="Channel username handle (e.g. cnalatest, mothershipsg)"),
-  channel_id STRING OPTIONS(description="Telegram native channel integer ID as string"),
-  message_id INT64 OPTIONS(description="Telegram native message sequence ID"),
-  publisher STRING OPTIONS(description="Canonical news publisher brand (e.g. CNA, Mothership)"),
   post_url STRING OPTIONS(description="Public Telegram message link (e.g. https://t.me/cnalatest/12345)"),
+  message_id INT64 OPTIONS(description="Telegram native message sequence ID"),
   published_at TIMESTAMP OPTIONS(description="Native message publication timestamp UTC"),
   text STRING OPTIONS(description="Full text caption or message content"),
   views INT64 OPTIONS(description="Views recorded at ingestion time"),
   forwards INT64 OPTIONS(description="Forwards recorded at ingestion time"),
   reactions_count INT64 OPTIONS(description="Sum of reactions recorded at ingestion time"),
   media_urls ARRAY<STRING> OPTIONS(description="Attached media file links or photo hashes"),
-  destination_urls ARRAY<STRING> OPTIONS(description="Resolved unshortened destination URLs extracted from message links/buttons"),
-  is_sponsored BOOLEAN OPTIONS(description="Boolean flag indicating commercial sponsorship"),
-  sponsors_raw ARRAY<STRING> OPTIONS(description="Extracted raw advertiser or sponsor candidate names"),
-  sponsorship_evidence STRING OPTIONS(description="Verbatim text evidence or disclosure tag justifying commercial classification"),
   raw_data JSON OPTIONS(description="Raw Telegram message JSON payload"),
   apify_task_id STRING OPTIONS(description="Legacy ingestion task identifier if applicable"),
   apify_run_id STRING OPTIONS(description="Legacy ingestion run identifier if applicable"),
   apify_dataset_id STRING OPTIONS(description="Legacy ingestion dataset identifier if applicable"),
   loaded_at TIMESTAMP NOT NULL OPTIONS(description="Initial pipeline ingestion timestamp UTC"),
+  channel_id STRING OPTIONS(description="Telegram native channel integer ID as string"),
+  publisher STRING OPTIONS(description="Canonical news publisher brand (e.g. CNA, Mothership)"),
+  destination_urls ARRAY<STRING> OPTIONS(description="Resolved unshortened destination URLs extracted from message links/buttons"),
+  is_sponsored BOOLEAN OPTIONS(description="Boolean flag indicating commercial sponsorship"),
+  sponsors_raw ARRAY<STRING> OPTIONS(description="Extracted raw advertiser or sponsor candidate names"),
+  sponsorship_evidence STRING OPTIONS(description="Verbatim text evidence or disclosure tag justifying commercial classification"),
   updated_at TIMESTAMP OPTIONS(description="Last record update timestamp UTC")
 )
 PARTITION BY DATE(published_at)
@@ -55,17 +55,32 @@ CREATE TABLE IF NOT EXISTS `asiaone-generative-ai.raw_ingestion.telegram_metrics
 PARTITION BY DATE(captured_at)
 CLUSTER BY channel, checkpoint;
 
--- 3. Metrics Ingestion Table: raw_ingestion.telegram_metrics
--- Note: Views have been eliminated. Pipelines and dashboard query this physical table directly.
+-- 3. Unified Operations & Audit Log Table
+CREATE TABLE IF NOT EXISTS `asiaone-generative-ai.raw_ingestion.operations_log` (
+  event_id STRING NOT NULL OPTIONS(description="Unique event identifier (UUID or run token)"),
+  event_type STRING NOT NULL OPTIONS(description="Event classification ('ingestion_run', 'resolution_audit', 'dictionary_update', 'dictionary_merge', 'dictionary_delete', 'record_delete', etc.)"),
+  timestamp TIMESTAMP NOT NULL OPTIONS(description="Event occurrence timestamp in UTC"),
+  actor STRING OPTIONS(description="User or system service that triggered the event"),
+  status STRING OPTIONS(description="Execution or resolution status ('SUCCESS', 'FAILED', 'PARTIAL_SUCCESS', 'RESOLVED', 'REASSIGNED', 'DELETED')"),
+  target_id STRING OPTIONS(description="Primary entity identifier (sponsor_id, record_id, pipeline mode)"),
+  affected_record_ids ARRAY<STRING> OPTIONS(description="List of placement record IDs modified by this operation"),
+  duration_seconds FLOAT64 OPTIONS(description="Execution duration in seconds for pipeline tasks"),
+  workflow_execution_id STRING OPTIONS(description="Cloud Workflows execution ID if invoked via orchestrator"),
+  execution_type STRING OPTIONS(description="Execution context ('scheduled', 'manual', 'backfill')"),
+  details_json JSON OPTIONS(description="Structured event metadata, Apify stats, telemetry, or audit details"),
+  error_message STRING OPTIONS(description="Failure details or stack trace if status != SUCCESS")
+)
+PARTITION BY DATE(timestamp)
+CLUSTER BY event_type, status;
 
 
 -- ==============================================================================
 -- DATASET: branded_content (Location: asia-southeast1)
 -- ==============================================================================
 
--- 4. Unified Master Sponsored Content Table (Website & Telegram)
+-- 4. Master Unified Sponsored Placements & Classifications Table
 CREATE TABLE IF NOT EXISTS `asiaone-generative-ai.branded_content.sponsors` (
-  record_id STRING NOT NULL OPTIONS(description="Deterministic hash ID (e.g. mothership_123, telegram_456)"),
+  record_id STRING NOT NULL OPTIONS(description="Deterministic hash ID (e.g. mothership_123, telegram_456, web_789)"),
   source_platform ARRAY<STRING> OPTIONS(description="Platform array (website, telegram)"),
   content_type STRING OPTIONS(description="Format of content (article, telegram_post)"),
   publisher STRING OPTIONS(description="Canonical publisher name (e.g. Mothership, 8days, CNA)"),
@@ -77,16 +92,38 @@ CREATE TABLE IF NOT EXISTS `asiaone-generative-ai.branded_content.sponsors` (
   sponsors_raw ARRAY<STRING> OPTIONS(description="Raw extracted sponsor / advertiser entities from copy"),
   media_urls ARRAY<STRING> OPTIONS(description="Attached media assets, image URLs, or video links"),
   scraped_at TIMESTAMP OPTIONS(description="Pipeline ingestion timestamp in UTC"),
-  review_status STRING OPTIONS(description="Analyst review state (pending, approved, rejected, edited)"),
+  review_status STRING OPTIONS(description="Analyst review state (Pending, Completed, Approved, Rejected, Edited)"),
   deleted_at TIMESTAMP OPTIONS(description="Soft deletion timestamp"),
   deleted_by STRING OPTIONS(description="Analyst identity who deleted record"),
   deletion_reason STRING OPTIONS(description="Reason for soft deletion"),
-  meta_details JSON OPTIONS(description="Legacy metadata container"),
-  related_content ARRAY<STRUCT<
+  meta_details STRUCT<
+    meta_ad_id STRING,
+    page_name STRING,
+    page_about STRING,
+    display_format STRING,
+    is_active BOOLEAN,
+    publisher_platform STRING,
+    spend_json STRING,
+    reach_estimate_json STRING,
+    apify_dataset_id STRING,
+    apify_run_id STRING,
+    apify_task_id STRING,
+    apify_actor_id STRING,
+    loaded_at TIMESTAMP,
+    source_raw_json STRING,
+    last_seen_active_at TIMESTAMP,
+    inactive_detected_at TIMESTAMP
+  > OPTIONS(description="Legacy metadata container"),
+  related_content STRUCT<
     related_record_id STRING,
+    related_url STRING,
+    platform STRING,
+    publisher STRING,
     relationship_type STRING,
+    discovery_method STRING,
+    title STRING,
     discovered_at TIMESTAMP
-  >> OPTIONS(description="Cross-platform syndicated post links"),
+  > OPTIONS(description="Cross-platform syndicated post links"),
   native_post_id STRING OPTIONS(description="Platform-native identifier (channel_id:message_id, post_id)"),
   native_url STRING OPTIONS(description="Direct permalink to native social post or article"),
   author_id STRING OPTIONS(description="Native channel handle username (e.g. mothershipsg, cnalatest)"),
@@ -97,7 +134,26 @@ CREATE TABLE IF NOT EXISTS `asiaone-generative-ai.branded_content.sponsors` (
   package_id STRING OPTIONS(description="Nullable commercial advertising package ID"),
   sponsorship_status STRING OPTIONS(description="Sponsorship confidence: confirmed, potential, editorial"),
   review_reason STRING OPTIONS(description="Reason item was flagged for manual review"),
-  manual_correction STRING OPTIONS(description="Analyst manual override description or sponsor name")
+  manual_correction STRING OPTIONS(description="Analyst manual override description or sponsor name"),
+  resolved_sponsor_id STRING OPTIONS(description="Primary resolved sponsor ID referencing dictionary.sponsor_id"),
+  normalized_sponsor STRING OPTIONS(description="Primary resolved canonical sponsor name"),
+  final_industry STRING OPTIONS(description="Primary resolved industry from 22-category taxonomy"),
+  confidence_score FLOAT64 OPTIONS(description="Primary classification confidence score (0.0 to 1.0)"),
+  review_flag STRING OPTIONS(description="Analyst review routing flag ('No Review' or 'Resolve')"),
+  method STRING OPTIONS(description="Classification tier (Tier 1: Safe Exact Match, Tier 2: Candidate Stripped, Tier 3: RapidFuzz, Tier 4: Grounded AI, human_review_*)"),
+  resolution_status STRING OPTIONS(description="Resolution state ('resolved', 'pending', 'unresolved')"),
+  classified_at TIMESTAMP OPTIONS(description="Timestamp when classification was processed or updated"),
+  classifications ARRAY<STRUCT<
+    output_id STRING,
+    resolved_sponsor_id STRING,
+    normalized_sponsor STRING,
+    final_industry STRING,
+    confidence_score FLOAT64,
+    review_flag STRING,
+    method STRING,
+    resolution_status STRING,
+    processed_at TIMESTAMP
+  >> OPTIONS(description="Complete array of sponsor classifications preserving multi-sponsor placements")
 )
 PARTITION BY DATE(published_at)
 CLUSTER BY publisher, review_status;
@@ -106,8 +162,8 @@ CLUSTER BY publisher, review_status;
 CREATE TABLE IF NOT EXISTS `asiaone-generative-ai.branded_content.dictionary` (
   sponsor_id STRING NOT NULL OPTIONS(description="Primary UUID for sponsor"),
   true_name STRING NOT NULL OPTIONS(description="Canonical authoritative brand name"),
-  primary_industry STRING NOT NULL OPTIONS(description="Authoritative primary industry from 22-category taxonomy"),
   aliases ARRAY<STRING> OPTIONS(description="Known commercial aliases and trade names"),
+  primary_industry STRING NOT NULL OPTIONS(description="Authoritative primary industry from 22-category taxonomy"),
   combined_name_pool ARRAY<STRING> OPTIONS(description="Combined search and candidate tokens"),
   subsumed_under_id STRING OPTIONS(description="Optional parent brand sponsor_id"),
   is_event BOOLEAN OPTIONS(description="Flag indicating if brand represents an event / campaign"),
@@ -123,74 +179,21 @@ CREATE TABLE IF NOT EXISTS `asiaone-generative-ai.branded_content.dictionary` (
 )
 CLUSTER BY sponsor_id, primary_industry;
 
--- 6. Classified Placements & Industry Output Table
-CREATE TABLE IF NOT EXISTS `asiaone-generative-ai.branded_content.industry_output` (
-  output_id STRING NOT NULL OPTIONS(description="Unique UUID for classification entry"),
-  record_id STRING NOT NULL OPTIONS(description="Foreign key to branded_content.sponsors.record_id"),
-  resolved_sponsor_id STRING OPTIONS(description="Foreign key to dictionary.sponsor_id"),
-  normalized_sponsor STRING OPTIONS(description="Authoritative canonical sponsor name"),
-  final_industry STRING OPTIONS(description="Authoritative industry from 22-category taxonomy"),
-  confidence_score FLOAT64 OPTIONS(description="Classification confidence (0.0 to 1.0)"),
-  review_flag STRING OPTIONS(description="Human review routing flag ('No Review' or 'Resolve')"),
-  method STRING OPTIONS(description="Classification tier (Tier 1: Safe Exact Match, Tier 2: Candidate Stripped, Tier 3: RapidFuzz, Tier 4: Grounded AI)"),
-  processed_at TIMESTAMP NOT NULL OPTIONS(description="Timestamp when classification was processed"),
-  resolution_status STRING OPTIONS(description="Resolution state (resolved, pending, overridden)"),
-  campaign_id STRING OPTIONS(description="Nullable cross-channel campaign cluster ID"),
-  package_id STRING OPTIONS(description="Nullable commercial advertising package ID")
-)
-CLUSTER BY record_id, final_industry, review_flag;
-
 -- ==============================================================================
--- OPERATIONAL & AUDIT TABLES (Dataset: raw_ingestion, Location: US)
--- ==============================================================================
-
--- 7. Pipeline Ingestion Runs Execution Log Table
-CREATE TABLE IF NOT EXISTS `asiaone-generative-ai.raw_ingestion.ingestion_runs` (
-  pipeline_run_id STRING NOT NULL OPTIONS(description="Unique pipeline execution identifier (UUID or run token)"),
-  mode STRING OPTIONS(description="Pipeline execution mode (all, website, telegram, classify, campaigns, track-telegram)"),
-  window_start TIMESTAMP OPTIONS(description="Reporting window start timestamp UTC"),
-  window_end TIMESTAMP OPTIONS(description="Reporting window end timestamp UTC"),
-  meta_window_start TIMESTAMP OPTIONS(description="Metadata window start timestamp UTC"),
-  meta_window_end TIMESTAMP OPTIONS(description="Metadata window end timestamp UTC"),
-  website_stats_json JSON OPTIONS(description="Detailed per-publisher website ingestion execution metrics"),
-  meta_stats_json JSON OPTIONS(description="Metadata execution statistics JSON"),
-  telegram_stats_json JSON OPTIONS(description="Detailed Telegram channel ingestion metrics"),
-  status STRING OPTIONS(description="Execution outcome status (SUCCESS, PARTIAL_SUCCESS, FAILED)"),
-  started_at TIMESTAMP OPTIONS(description="Pipeline run start timestamp UTC"),
-  completed_at TIMESTAMP OPTIONS(description="Pipeline run completion timestamp UTC"),
-  error_message STRING OPTIONS(description="Error or failure reason message if run failed"),
-  apify_runs_json JSON OPTIONS(description="Detailed Apify run IDs and dataset mappings"),
-  workflow_execution_id STRING OPTIONS(description="Cloud Workflows execution ID if invoked via GCP orchestrator"),
-  execution_type STRING OPTIONS(description="Execution trigger context (scheduled, manual, backfill)"),
-  telemetry_json JSON OPTIONS(description="Telemetry and performance diagnostic payload")
-);
-
--- 8. Resolution Audit Log Table
-CREATE TABLE IF NOT EXISTS `asiaone-generative-ai.raw_ingestion.resolution_audit_log` (
-  audit_id STRING NOT NULL OPTIONS(description="Unique audit record identifier (UUID)"),
-  event_type STRING NOT NULL OPTIONS(description="Audit event classification (HITL_RESOLVE, DICTIONARY_OVERRIDE, RECORD_DELETE)"),
-  actor STRING OPTIONS(description="User or system identity that executed the action"),
-  sponsor_id STRING OPTIONS(description="Associated sponsor UUID from branded_content.dictionary"),
-  affected_record_ids ARRAY<STRING> OPTIONS(description="Array of affected placement record_ids"),
-  details_json STRING OPTIONS(description="JSON-encoded event details, before/after values, and justifications"),
-  created_at TIMESTAMP OPTIONS(description="Audit event creation timestamp UTC")
-);
-
--- ==============================================================================
--- PHYSICAL TABLES ARCHITECTURE (7 Physical Tables):
+-- PHYSICAL TABLES ARCHITECTURE SUMMARY (Strictly 5 Physical Tables):
 --
--- 5 Core Production Serving & Intelligence Tables:
--- 1. raw_ingestion.telegram_posts (US) - Master raw Telegram posts
--- 2. raw_ingestion.telegram_metrics (US) - Timestamped checkpoint metrics (1h, 3h, 8h, 24h, 48h)
--- 3. branded_content.sponsors (asia-southeast1) - Master unified sponsored placements table
--- 4. branded_content.dictionary (asia-southeast1) - Authoritative advertiser & brand dictionary
--- 5. branded_content.industry_output (asia-southeast1) - Classified placements & 22-industry taxonomy
+-- Dataset: branded_content (asia-southeast1)
+-- 1. `sponsors` — All sponsored placements, sponsorship evidence, resolved sponsor identities,
+--                 industry classifications, review status, campaign IDs, package IDs,
+--                 and multi-sponsor classifications array.
+-- 2. `dictionary` — Canonical advertisers, aliases, industries, corporate hierarchy, and domain metadata.
 --
--- 2 Operational & Audit Tables:
--- 6. raw_ingestion.ingestion_runs (US) - Pipeline execution tracking and per-publisher run telemetry
--- 7. raw_ingestion.resolution_audit_log (US) - Human-in-the-loop and dictionary resolution audit trail
+-- Dataset: raw_ingestion (US)
+-- 3. `telegram_posts` — Master raw Telegram posts and ingestion state.
+-- 4. `telegram_metrics` — Engagement observations and 5-checkpoint history (1h, 3h, 8h, 24h, 48h).
+-- 5. `operations_log` — Unified operational events, ingestion runs, review actions, and dictionary audit trail.
 --
--- Note: BigQuery views (such as v_dashboard_content, v_sponsored_performance, and
--- sponsored_post_metrics) have been eliminated. Dashboard and pipelines query the
--- physical tables directly via optimized joins and CTEs.
+-- Note: Views, materialized views, duplicate staging tables, and separate classification/audit
+-- tables (such as industry_output, ingestion_runs, resolution_audit_log, v_dashboard_content)
+-- have been completely eliminated.
 -- ==============================================================================

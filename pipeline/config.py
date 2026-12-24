@@ -17,12 +17,13 @@ GCP_PROJECT = os.environ.get("GCP_PROJECT", "asiaone-generative-ai")
 BQ_DATASET = os.environ.get("BQ_DATASET", "branded_content")
 BQ_RAW_DATASET = os.environ.get("BQ_RAW_DATASET", "raw_ingestion")
 
-# BigQuery Tables (4 Core Production Tables)
+# BigQuery Tables (5 Core Production Tables)
 BQ_SPONSORS_TABLE = os.environ.get("BQ_SPONSORS_TABLE", "sponsors")
-BQ_INDUSTRY_OUTPUT_TABLE = os.environ.get("BQ_INDUSTRY_OUTPUT_TABLE", "industry_output")
+BQ_INDUSTRY_OUTPUT_TABLE = os.environ.get("BQ_INDUSTRY_OUTPUT_TABLE", "sponsors")
 BQ_METRICS_TABLE = os.environ.get("BQ_METRICS_TABLE", "telegram_metrics")
 BQ_DICTIONARY_TABLE = os.environ.get("BQ_DICTIONARY_TABLE", "dictionary")
 BQ_TELEGRAM_POSTS_TABLE = os.environ.get("BQ_TELEGRAM_POSTS_TABLE", "telegram_posts")
+BQ_OPERATIONS_LOG_TABLE = os.environ.get("BQ_OPERATIONS_LOG_TABLE", "operations_log")
 
 # Telegram MTProto Credentials (loaded from environment or .env)
 try:
@@ -77,7 +78,7 @@ WEBSITE_PUBLISHERS: List[str] = [
     "8days",
 ]
 
-# Standard BigQuery branded_content.sponsors Table Columns
+# Standard BigQuery branded_content.sponsors Table Columns (Consolidated)
 SPONSORS_COLUMNS: List[str] = [
     "record_id",
     "source_platform",
@@ -91,6 +92,15 @@ SPONSORS_COLUMNS: List[str] = [
     "sponsors_raw",
     "media_urls",
     "scraped_at",
+    "resolved_sponsor_id",
+    "normalized_sponsor",
+    "final_industry",
+    "confidence_score",
+    "review_flag",
+    "method",
+    "resolution_status",
+    "classified_at",
+    "classifications",
 ]
 
 # Canonical Publisher Registry & Alias Mapping (Strict Contract)
@@ -137,7 +147,7 @@ def normalize_publisher(name: Optional[str]) -> Optional[str]:
 
 # AI Classifier & Grounding Settings
 VERTEX_LOCATION = os.environ.get("VERTEX_LOCATION", "asia-southeast1")
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
 
 # Metrics Tracking Checkpoints
 TRACKING_INTERVALS: List[str] = ["1h", "3h", "8h", "24h", "48h"]

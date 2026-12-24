@@ -185,19 +185,20 @@ class ApifyClient:
         return resp.json().get("data", {})
 
     def get_dataset_items(self, dataset_id: str, offset: int = 0, limit: int = 1000) -> List[Dict[str, Any]]:
-        """Paginate and fetch dataset items."""
+        """Paginate and fetch dataset items with robust offset tracking and in-memory debug filtering."""
         items: List[Dict[str, Any]] = []
         cur_offset = offset
         while True:
-            url = f"{APIFY_BASE_URL}/datasets/{dataset_id}/items?offset={cur_offset}&limit={limit}&clean=true"
+            url = f"{APIFY_BASE_URL}/datasets/{dataset_id}/items?offset={cur_offset}&limit={limit}&clean=false"
             resp = self._request_with_retry("GET", url)
-            batch = resp.json()
-            if not batch:
+            raw_batch = resp.json()
+            if not raw_batch or not isinstance(raw_batch, list):
                 break
-            items.extend(batch)
-            if len(batch) < limit:
+            clean_batch = [it for it in raw_batch if not (isinstance(it, dict) and it.get("#debug"))]
+            items.extend(clean_batch)
+            if len(raw_batch) < limit:
                 break
-            cur_offset += len(batch)
+            cur_offset += len(raw_batch)
         return items
 
     def run_task_and_get_dataset(
