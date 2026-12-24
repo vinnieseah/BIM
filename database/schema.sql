@@ -6,7 +6,7 @@
 --
 -- Authoritative architecture: Exactly 5 permanent physical tables.
 -- Zero staging tables, zero temporary tables, zero materialized views.
--- Total column count: 61 columns across 5 physical tables.
+-- Total column count: 59 columns across 5 physical tables.
 -- ==============================================================================
 
 -- Table: asiaone-generative-ai.raw_ingestion.telegram_posts
@@ -121,7 +121,7 @@ CLUSTER BY sponsor_id, primary_industry;
 -- PHYSICAL TABLES ARCHITECTURE SUMMARY (Strictly 5 Physical Tables):
 --
 -- Dataset: branded_content (asia-southeast1)
--- 1. `sponsors` (16 columns) — Authoritative repository for all sponsored and branded content placements.
+-- 1. `sponsors` (14 columns) — Authoritative repository for all sponsored and branded content placements.
 -- 2. `dictionary` (6 columns) — Authoritative brand and sponsor registry maintaining canonical entity names and taxonomy.
 --
 -- Dataset: raw_ingestion (asia-southeast1)
@@ -129,5 +129,5 @@ CLUSTER BY sponsor_id, primary_industry;
 -- 4. `telegram_metrics` (12 columns) — Single source of truth for time-series engagement metrics (baseline, 1h, 3h, 8h, 24h, 48h).
 -- 5. `operations_log` (12 columns) — Unified operational, audit, and pipeline execution log for all BIM ingestion and review events.
 --
--- Total columns across 5 physical tables: 61 columns. Zero legacy views, zero staging tables.
+-- Total columns across 5 physical tables: 59 columns. Zero legacy views, zero staging tables.
 -- ==============================================================================
