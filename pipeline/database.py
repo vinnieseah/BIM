@@ -334,10 +334,10 @@ def merge_metrics(
                     mid = mid if mid is not None else int(parts[-1])
                 except Exception:
                     pass
-        ch = ch or "unknown"
+        ch = str(ch).lower().replace("@", "").strip() if ch else "unknown"
         mid = int(mid) if mid is not None else 0
         rec_id = obs.get("record_id") or f"metrics_{ch}_{mid}_{obs.get('checkpoint', '1h')}"
-        post_id = obs.get("post_id") or f"tg_{ch}_{mid}"
+        post_id = f"tg_{ch}_{mid}"
 
         formatted_obs.append({
             "record_id": rec_id,

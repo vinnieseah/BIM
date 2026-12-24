@@ -103,14 +103,14 @@ def build_metric_observation(
     message_id = 0
     if ":" in native_post_id:
         p = native_post_id.split(":")
-        channel = p[0]
+        channel = p[0].lower().replace("@", "").strip()
         try:
             message_id = int(p[1])
         except Exception:
             pass
     elif "_" in record_id:
         p = record_id.split("_")
-        channel = p[-2] if len(p) >= 2 else "unknown"
+        channel = (p[-2] if len(p) >= 2 else "unknown").lower().replace("@", "").strip()
         try:
             message_id = int(p[-1])
         except Exception:
@@ -120,7 +120,7 @@ def build_metric_observation(
         "record_id": f"metrics_{channel}_{message_id}_{checkpoint}",
         "observation_id": obs_id,
         "metric_id": f"{record_id}_{checkpoint}",
-        "post_id": record_id,
+        "post_id": f"tg_{channel}_{message_id}",
         "native_post_id": native_post_id,
         "channel": channel,
         "message_id": message_id,

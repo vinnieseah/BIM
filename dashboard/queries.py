@@ -6333,18 +6333,21 @@ def fetch_monitor_overview(bq_service, days: int = 7, include_backfill: bool = F
     tg_metrics_captured = 0
     tg_metrics_missed = 0
     tg_metrics_count = 0
+    tg_metrics_baseline = 0
     try:
         counts = list(us_client.query(f"""
             SELECT 
                 (SELECT COUNT(*) FROM `{proj}.raw_ingestion.telegram_posts`) as tg_posts,
-                (SELECT COUNT(*) FROM `{proj}.raw_ingestion.telegram_metrics` WHERE (status = 'captured' OR (views IS NOT NULL AND status != 'missed'))) as tg_metrics_captured,
-                (SELECT COUNT(*) FROM `{proj}.raw_ingestion.telegram_metrics` WHERE (status = 'missed' OR (views IS NULL AND status = 'missed'))) as tg_metrics_missed,
-                (SELECT COUNT(*) FROM `{proj}.raw_ingestion.telegram_metrics`) as tg_metrics
+                (SELECT COUNT(*) FROM `{proj}.raw_ingestion.telegram_metrics` WHERE checkpoint != 'baseline' AND (status = 'captured' OR (views IS NOT NULL AND status != 'missed'))) as tg_metrics_captured,
+                (SELECT COUNT(*) FROM `{proj}.raw_ingestion.telegram_metrics` WHERE checkpoint != 'baseline' AND (status = 'missed' OR (views IS NULL AND status = 'missed'))) as tg_metrics_missed,
+                (SELECT COUNT(*) FROM `{proj}.raw_ingestion.telegram_metrics` WHERE checkpoint != 'baseline') as tg_metrics,
+                (SELECT COUNT(*) FROM `{proj}.raw_ingestion.telegram_metrics` WHERE checkpoint = 'baseline') as tg_metrics_baseline
         """).result())[0]
         tg_posts_count = counts.tg_posts
         tg_metrics_captured = getattr(counts, "tg_metrics_captured", 0) or 0
         tg_metrics_missed = getattr(counts, "tg_metrics_missed", 0) or 0
         tg_metrics_count = counts.tg_metrics
+        tg_metrics_baseline = getattr(counts, "tg_metrics_baseline", 0) or 0
     except Exception as e:
         logger.warning(f"Failed to fetch telegram counts: {e}")
 
@@ -6395,6 +6398,7 @@ def fetch_monitor_overview(bq_service, days: int = 7, include_backfill: bool = F
                 "total_checkpoints": tg_metrics_count,
                 "captured": tg_metrics_captured,
                 "missed": tg_metrics_missed,
+                "baseline_observations": tg_metrics_baseline,
                 "interval": "10m"
             }
         },
