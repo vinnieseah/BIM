@@ -141,12 +141,54 @@ CREATE TABLE IF NOT EXISTS `asiaone-generative-ai.branded_content.industry_outpu
 CLUSTER BY record_id, final_industry, review_flag;
 
 -- ==============================================================================
--- 5 PHYSICAL CORE TABLES ARCHITECTURE:
--- 1. raw_ingestion.telegram_posts (US)
--- 2. raw_ingestion.telegram_metrics (US)
--- 3. branded_content.sponsors (asia-southeast1)
--- 4. branded_content.dictionary (asia-southeast1)
--- 5. branded_content.industry_output (asia-southeast1)
+-- OPERATIONAL & AUDIT TABLES (Dataset: raw_ingestion, Location: US)
+-- ==============================================================================
+
+-- 7. Pipeline Ingestion Runs Execution Log Table
+CREATE TABLE IF NOT EXISTS `asiaone-generative-ai.raw_ingestion.ingestion_runs` (
+  pipeline_run_id STRING NOT NULL OPTIONS(description="Unique pipeline execution identifier (UUID or run token)"),
+  mode STRING OPTIONS(description="Pipeline execution mode (all, website, telegram, classify, campaigns, track-telegram)"),
+  window_start TIMESTAMP OPTIONS(description="Reporting window start timestamp UTC"),
+  window_end TIMESTAMP OPTIONS(description="Reporting window end timestamp UTC"),
+  meta_window_start TIMESTAMP OPTIONS(description="Metadata window start timestamp UTC"),
+  meta_window_end TIMESTAMP OPTIONS(description="Metadata window end timestamp UTC"),
+  website_stats_json JSON OPTIONS(description="Detailed per-publisher website ingestion execution metrics"),
+  meta_stats_json JSON OPTIONS(description="Metadata execution statistics JSON"),
+  telegram_stats_json JSON OPTIONS(description="Detailed Telegram channel ingestion metrics"),
+  status STRING OPTIONS(description="Execution outcome status (SUCCESS, PARTIAL_SUCCESS, FAILED)"),
+  started_at TIMESTAMP OPTIONS(description="Pipeline run start timestamp UTC"),
+  completed_at TIMESTAMP OPTIONS(description="Pipeline run completion timestamp UTC"),
+  error_message STRING OPTIONS(description="Error or failure reason message if run failed"),
+  apify_runs_json JSON OPTIONS(description="Detailed Apify run IDs and dataset mappings"),
+  workflow_execution_id STRING OPTIONS(description="Cloud Workflows execution ID if invoked via GCP orchestrator"),
+  execution_type STRING OPTIONS(description="Execution trigger context (scheduled, manual, backfill)"),
+  telemetry_json JSON OPTIONS(description="Telemetry and performance diagnostic payload")
+);
+
+-- 8. Resolution Audit Log Table
+CREATE TABLE IF NOT EXISTS `asiaone-generative-ai.raw_ingestion.resolution_audit_log` (
+  audit_id STRING NOT NULL OPTIONS(description="Unique audit record identifier (UUID)"),
+  event_type STRING NOT NULL OPTIONS(description="Audit event classification (HITL_RESOLVE, DICTIONARY_OVERRIDE, RECORD_DELETE)"),
+  actor STRING OPTIONS(description="User or system identity that executed the action"),
+  sponsor_id STRING OPTIONS(description="Associated sponsor UUID from branded_content.dictionary"),
+  affected_record_ids ARRAY<STRING> OPTIONS(description="Array of affected placement record_ids"),
+  details_json STRING OPTIONS(description="JSON-encoded event details, before/after values, and justifications"),
+  created_at TIMESTAMP OPTIONS(description="Audit event creation timestamp UTC")
+);
+
+-- ==============================================================================
+-- PHYSICAL TABLES ARCHITECTURE (7 Physical Tables):
+--
+-- 5 Core Production Serving & Intelligence Tables:
+-- 1. raw_ingestion.telegram_posts (US) - Master raw Telegram posts
+-- 2. raw_ingestion.telegram_metrics (US) - Timestamped checkpoint metrics (1h, 3h, 8h, 24h, 48h)
+-- 3. branded_content.sponsors (asia-southeast1) - Master unified sponsored placements table
+-- 4. branded_content.dictionary (asia-southeast1) - Authoritative advertiser & brand dictionary
+-- 5. branded_content.industry_output (asia-southeast1) - Classified placements & 22-industry taxonomy
+--
+-- 2 Operational & Audit Tables:
+-- 6. raw_ingestion.ingestion_runs (US) - Pipeline execution tracking and per-publisher run telemetry
+-- 7. raw_ingestion.resolution_audit_log (US) - Human-in-the-loop and dictionary resolution audit trail
 --
 -- Note: BigQuery views (such as v_dashboard_content, v_sponsored_performance, and
 -- sponsored_post_metrics) have been eliminated. Dashboard and pipelines query the

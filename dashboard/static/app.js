@@ -23,7 +23,7 @@
     '#73809d', // CNA
     '#907268', // ST
     '#78648d', // BT
-    '#8c8d92', // MSN
+    '#8c8d92', // MustShareNews
     '#b35c79', // 8days
     '#596b79', // Vulcan
     '#9b8453'  // RICE
@@ -35,7 +35,7 @@
     '2 4',           // CNA
     '10 4 2 4',      // ST
     '4 3',           // BT
-    '11 5',          // MSN
+    '11 5',          // MustShareNews
     '3 2 1 2',       // 8days
     '8 2 2 2',       // Vulcan
     '2 5'            // RICE

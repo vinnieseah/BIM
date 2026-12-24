@@ -1,4 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40" width="120" height="40">
-  <rect width="120" height="40" rx="4" fill="#0072C6"/>
-  <text x="60" y="26" fill="#fff" font-family="'Segoe UI', Arial, sans-serif" font-weight="bold" font-size="16" text-anchor="middle" letter-spacing="1">MSN</text>
+  <rect width="120" height="40" rx="4" fill="#D32F2F"/>
+  <text x="60" y="25" fill="#fff" font-family="'Segoe UI', Arial, sans-serif" font-weight="bold" font-size="14" text-anchor="middle" letter-spacing="0.5">MS NEWS</text>
 </svg>

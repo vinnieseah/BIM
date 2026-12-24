@@ -290,11 +290,6 @@ def process_website_item(
     sponsors_cleaned = normalize_sponsors_raw(item.get("sponsors_raw") or item.get("raw_sponsors"))
     sponsorship_evidence = str(item.get("sponsorship_evidence") or "").strip() or None
 
-    # Contextual recovery for known Straits Times MARIGOLD article if sponsors_raw empty
-    if not sponsors_cleaned and "marigold-how-fresh-is-your-milk" in content_url.lower():
-        sponsors_cleaned = ["MARIGOLD"]
-        sponsorship_evidence = sponsorship_evidence or "Canonical article brand disclosure (MARIGOLD)"
-
     record = {
         "record_id": record_id,
         "source_platform": source_platform,
@@ -374,15 +369,24 @@ def _ingest_single_website_publisher(
             run_input=run_input,
         )
 
-        stats["raw"] = len(items)
+        # Filter out Apify crawler internal debug and error log records
+        raw_items = [
+            item for item in items
+            if isinstance(item, dict)
+            and not item.get("#debug")
+            and not item.get("#error")
+            and not item.get("error")
+            and (item.get("content_url") or item.get("url"))
+        ]
+
+        stats["raw"] = len(raw_items)
         stats["apify_run_id"] = run_meta.get("apify_run_id")
         stats["apify_dataset_id"] = run_meta.get("apify_dataset_id")
-        stats["status"] = "SUCCESS"
 
         task_dedup: Dict[str, Dict[str, Any]] = {}
         skipped = 0
 
-        for item in items:
+        for item in raw_items:
             record, reason = process_website_item(
                 item,
                 default_publisher=publisher,
@@ -397,7 +401,10 @@ def _ingest_single_website_publisher(
         kept_records = list(task_dedup.values())
         stats["valid"] = len(kept_records)
         stats["skipped"] = skipped
-        logger.info(f"[{publisher}] Task {task_id} completed -> Raw: {len(items)}, Valid: {len(kept_records)}")
+        stats["status"] = "SUCCESS" if kept_records else "ZERO_RESULTS"
+        logger.info(
+            f"[{publisher}] Task {task_id} completed -> Raw: {len(raw_items)}, Valid: {len(kept_records)} (Status: {stats['status']})"
+        )
 
     except Exception as exc:
         logger.error(f"Apify task for {publisher} failed: {exc}")
@@ -447,7 +454,16 @@ def run_website_pipeline(
     deduped = normalize_articles(all_records)
     total_raw = sum(st.get("raw", 0) for st in publisher_results.values())
 
+    statuses = [st.get("status") for st in publisher_results.values()]
+    if all(s in ("SUCCESS", "ZERO_RESULTS") for s in statuses):
+        overall_status = "SUCCESS" if any(s == "SUCCESS" for s in statuses) else "ZERO_RESULTS"
+    elif any(s in ("SUCCESS", "ZERO_RESULTS") for s in statuses):
+        overall_status = "PARTIAL_SUCCESS"
+    else:
+        overall_status = "FAILED"
+
     summary = {
+        "status": overall_status,
         "raw": total_raw,
         "valid": len(deduped),
         "publishers": publisher_results,
@@ -512,44 +528,29 @@ def ingest_website(
 ) -> List[Dict[str, Any]]:
     """
     Unified website ingestion workflow:
-    1. Triggers Apify tasks for the specified window, falling back to BigQuery cache.
-    2. Validates, normalizes, and deduplicates records.
-    3. Atomically merges into BigQuery branded_content.sponsors if save=True.
+    1. Triggers configured Apify publisher tasks for the requested reporting window.
+    2. Filters crawler debug entries, normalizes, and deduplicates records.
+    3. Atomically merges valid placements into BigQuery branded_content.sponsors if save=True.
     """
-    w_start = parse_date_to_utc(start_date) or (datetime.now(timezone.utc) - timedelta(days=7))
+    w_start = parse_date_to_utc(start_date) or (datetime.now(timezone.utc) - timedelta(days=2))
     w_end = parse_date_to_utc(end_date) or datetime.now(timezone.utc)
 
     logger.info(f"Ingesting website articles between {w_start.isoformat()} and {w_end.isoformat()} SGT")
 
-    records: List[Dict[str, Any]] = []
+    if not config.APIFY_API_TOKEN:
+        logger.error("APIFY_API_TOKEN is not configured. Cannot ingest website articles.")
+        return []
 
-    if config.APIFY_API_TOKEN:
-        try:
-            client = ApifyClient(token=config.APIFY_API_TOKEN)
-            records, _ = run_website_pipeline(client, w_start, w_end, publishers=publishers)
-        except Exception as e:
-            logger.warning(f"Apify pipeline run failed ({e}). Falling back to BigQuery cache...")
+    client = ApifyClient(token=config.APIFY_API_TOKEN)
+    records, summary = run_website_pipeline(client, w_start, w_end, publishers=publishers)
 
-    if not records:
-        bq = get_bigquery_client()
-        target_pubs = publishers or config.WEBSITE_PUBLISHERS
-        pub_filter = ", ".join(f"'{p}'" for p in target_pubs)
-        query = f"""
-        SELECT record_id, source_platform, content_type, publisher, content_url,
-               title, content_text, published_at, published_end, sponsors_raw, media_urls, scraped_at,
-               sponsorship_evidence, disclosure_type, campaign_id, package_id
-        FROM `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_SPONSORS_TABLE}`
-        WHERE published_at >= '{w_start.isoformat()}'
-          AND published_at < '{w_end.isoformat()}'
-          AND 'website' IN UNNEST(source_platform)
-          AND publisher IN ({pub_filter})
-        """
-        try:
-            rows = [dict(r) for r in bq.query(query).result()]
-            records = normalize_articles(rows)
-            logger.info(f"Loaded {len(records)} website records from BigQuery cache.")
-        except Exception as exc:
-            logger.error(f"BigQuery cache retrieval failed: {exc}")
+    pipeline_status = summary.get("status", "UNKNOWN")
+    if pipeline_status == "FAILED":
+        logger.error(f"Website ingestion failed across all requested publishers: {summary}")
+    elif pipeline_status == "PARTIAL_SUCCESS":
+        logger.warning(f"Website ingestion partially succeeded: {len(records)} valid records extracted.")
+    else:
+        logger.info(f"Website ingestion completed ({pipeline_status}): {len(records)} valid records extracted.")
 
     if save and records:
         merge_sponsors(records)

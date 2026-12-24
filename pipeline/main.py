@@ -172,7 +172,7 @@ def main() -> int:
     now_utc = datetime.now(timezone.utc)
 
     end_date_str = args.end_date or now_utc.strftime("%Y-%m-%d")
-    start_date_str = args.start_date or (now_utc - timedelta(days=7)).strftime("%Y-%m-%d")
+    start_date_str = args.start_date or (now_utc - timedelta(days=2)).strftime("%Y-%m-%d")
 
     publisher_list: Optional[List[str]] = None
     if args.publishers:

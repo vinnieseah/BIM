@@ -9,34 +9,30 @@ A lightweight, high-performance, and maintainable sponsored content intelligence
 ```mermaid
 flowchart TD
     subgraph Ingestion["Ingestion Layer"]
-        WS["Website Ingestion (Weekly)<br/>9 Publisher Apify Tasks<br/>Deterministic Record IDs"] --> NORM["Shared Normalization & Deduplication"]
+        WS["Website Ingestion (Daily)<br/>9 Publisher Apify Tasks<br/>Deterministic Record IDs"] --> NORM["Shared Normalization & Deduplication"]
         TG["Telegram MTProto Ingestion (Hourly)<br/>Telethon API (Session String)<br/>Incremental collection"] --> DET["Sponsor Disclosure Detection<br/>& Multi-Sponsor Extraction"]
         DET --> NORM
     end
 
-    NORM -->|Atomic MERGE| BQ_SPONSORS[("BigQuery: branded_content.sponsors<br/>Unified Source of Truth")]
+    NORM -->|Atomic MERGE| BQ_SPONSORS[("BigQuery: branded_content.sponsors<br/>Unified Source of Truth (asia-southeast1)")]
 
     subgraph Intelligence["Classification & Metrics Intelligence"]
-        BQ_SPONSORS -->|Pending Records| CLASS["Unified Classifier Engine<br/>Tier 1: Safe Exact Match (1.0)<br/>Tier 2: Candidate Stripped Single Match (0.95)<br/>Tier 3: RapidFuzz Match ≥ 85 + AI Context (0.90)<br/>Tier 4: Gemini 2.5 Flash Grounded Entity (0.85)<br/>Tier 5: HITL Review (Resolve)"]
-        DICT[("BigQuery:<br/>branded_content.dictionary")] --> CLASS
-        CLASS -->|Atomic MERGE| BQ_IO[("BigQuery: branded_content.industry_output")]
+        BQ_SPONSORS -->|Pending Records| CLASS["Unified Classifier Engine<br/>Tier 1: Safe Exact Match (1.0)<br/>Tier 2: Candidate Stripped Single Match (0.95)<br/>Tier 3: RapidFuzz Match >= 85 + AI Context (0.90)<br/>Tier 4: Gemini 2.5 Flash Grounded Entity (0.85)<br/>Tier 5: HITL Review (Resolve)"]
+        DICT[("BigQuery:<br/>branded_content.dictionary<br/>(asia-southeast1)")] --> CLASS
+        CLASS -->|Atomic MERGE| BQ_IO[("BigQuery: branded_content.industry_output<br/>(asia-southeast1)")]
 
         BQ_SPONSORS -->|Due Posts| TRACK["Telegram Metrics Tracker<br/>Checkpoints: 1h, 3h, 8h, 24h, 48h<br/>Views, Forwards, Reactions"]
-        TRACK -->|Atomic MERGE| BQ_METRICS[("BigQuery: branded_content.sponsored_post_metrics<br/>Clustered: post_id, checkpoint_interval")]
+        TRACK -->|Atomic MERGE| BQ_METRICS[("BigQuery: raw_ingestion.telegram_metrics<br/>Clustered: channel, checkpoint (US)")]
 
         BQ_SPONSORS --> CAMP["Campaign & Package Clustering<br/>Rolling 14-day sponsor window<br/>Multi-format cross-channel packages"]
         CAMP -->|Update IDs| BQ_SPONSORS
     end
 
     subgraph Presentation["Analytics & Presentation"]
-        BQ_SPONSORS --> V1["v_dashboard_content View"]
-        BQ_IO --> V1
-        DICT --> V1
-        V1 --> DASH["BIM Fast Unified Dashboard<br/>FastAPI + BigQuery Queries Service"]
-        
-        V1 --> V2["v_sponsored_performance View"]
-        BQ_METRICS --> V2
-        V2 --> DASH
+        BQ_SPONSORS --> DASH["BIM Fast Unified Dashboard<br/>FastAPI + Direct BigQuery Service"]
+        BQ_IO --> DASH
+        DICT --> DASH
+        BQ_METRICS --> DASH
     end
 ```
 
@@ -112,16 +108,35 @@ python -m pipeline.main --mode=audit-telegram --start-date=2026-01-01 --end-date
 
 ---
 
-## 4. BigQuery Data Model
+## 4. BigQuery Physical Data Model
 
-The database architecture consists of four core tables and two presentation views:
+The database architecture consists of **five core tables** and **two operational tables** across two datasets (`branded_content` in `asia-southeast1` and `raw_ingestion` in `US`). All legacy views (`v_dashboard_content`, `v_sponsored_performance`, `sponsored_post_metrics`) have been retired; all services query the physical tables directly:
 
-1. **`branded_content.sponsors`**: Core sponsored placements table partitioned by `DATE(published_at)` and clustered on `(publisher, review_status)`. Supports V3.0 fields: `native_post_id`, `native_url`, `author_id`, `author_name`, `sponsorship_evidence`, `disclosure_type`, `campaign_id`, `package_id`.
-2. **`branded_content.industry_output`**: Authoritative classification outcomes, 22-industry taxonomy, confidence scores, and analyst review flags (`No Review` / `Resolve`).
-3. **`branded_content.sponsored_post_metrics`**: Observation metrics clustered by `(post_id, checkpoint_interval)` tracking views, forwards, reactions, and view velocity.
-4. **`branded_content.dictionary`**: Authoritative sponsor identities, aliases, combined token pool, parent brand relationships, and verification status.
-5. **`v_dashboard_content`**: Main serving view joining content placements, parent hierarchies, and verified industry classifications.
-6. **`v_sponsored_performance`**: Real-time view joining social posts with their latest engagement checkpoints.
+### Core Serving & Intelligence Tables
+1. **`branded_content.sponsors`** (`asia-southeast1`): Master unified sponsored placements table for website and Telegram, partitioned by `DATE(published_at)` and clustered on `(publisher, review_status)`.
+2. **`branded_content.industry_output`** (`asia-southeast1`): Authoritative classification outcomes, 22-industry taxonomy, confidence scores, and analyst review flags (`No Review` / `Resolve`).
+3. **`branded_content.dictionary`** (`asia-southeast1`): Authoritative sponsor identities, aliases, combined token pool, parent brand relationships, and verification status.
+4. **`raw_ingestion.telegram_posts`** (`US`): Master raw Telegram messages partitioned by `DATE(published_at)` and clustered by `(channel, is_sponsored)`.
+5. **`raw_ingestion.telegram_metrics`** (`US`): Checkpoint observation metrics (1h, 3h, 8h, 24h, 48h) partitioned by `DATE(captured_at)` and clustered by `(channel, checkpoint)`.
+
+### Operational & Audit Tables
+6. **`raw_ingestion.ingestion_runs`** (`US`): Pipeline run metadata, per-publisher statistics, Apify run mappings, and execution telemetry.
+7. **`raw_ingestion.resolution_audit_log`** (`US`): Complete audit trail for human-in-the-loop resolutions, sponsor dictionary edits, and soft deletions.
+
+---
+
+## 5. Canonical Publishers
+
+The system strictly tracks nine Singapore news publishers:
+1. **MustShareNews** (Canonical name; alias: `mustsharenews`, `ms news`, `msnews`)
+2. **CNA**
+3. **RICE Media**
+4. **Vulcan Post**
+5. **Mothership**
+6. **8days**
+7. **AsiaOne**
+8. **The Business Times**
+9. **The Straits Times**
 
 ---
 

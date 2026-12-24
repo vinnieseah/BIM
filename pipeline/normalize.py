@@ -37,6 +37,7 @@ WWW_REQUIRED_DOMAINS = (
     "8days.sg",
     "channelnewsasia.com",
     "ricemedia.co",
+    "asiaone.com",
 )
 
 PUBLISHER_NAMES = {
@@ -107,8 +108,21 @@ def hash_murmur16(value: str) -> str:
 
 
 def hash_fnv1a_64_dec16(value: str) -> str:
-    """64-bit FNV-1a folded to 16 decimal digits (Used by AsiaOne, Straits Times, RICE Media)."""
+    """64-bit FNV-1a folded to 16 decimal digits (Used by AsiaOne, Straits Times)."""
     FNV_OFFSET = 14695981039346656037
+    FNV_PRIME = 1099511628211
+    MASK = 0xFFFFFFFFFFFFFFFF
+    MOD = 10000000000000000
+    h = FNV_OFFSET
+    for ch in value:
+        h = (h ^ ord(ch)) & MASK
+        h = (h * FNV_PRIME) & MASK
+    return f"{h % MOD:016d}"
+
+
+def hash_rice_exact(value: str) -> str:
+    """64-bit FNV variant with 19-digit offset used by RICE Media Apify actor."""
+    FNV_OFFSET = 1469598103934665603
     FNV_PRIME = 1099511628211
     MASK = 0xFFFFFFFFFFFFFFFF
     MOD = 10000000000000000
@@ -180,7 +194,7 @@ def generate_historical_record_id(publisher: str, canonical_url: str) -> str:
     elif "mustshare" in p:
         return f"mustsharenews_{hash_concat_32(url)}"
     elif "rice" in p:
-        return f"rice_{hash_fnv1a_64_dec16(url)}"
+        return f"rice_{hash_rice_exact(url)}"
     elif "businesstimes" in p:
         return f"businesstimes_{hash_fnv1a_64_hex16(url)}"
     elif "straitstimes" in p:
@@ -209,8 +223,16 @@ def deterministic_telegram_record_id(channel_username: str, message_id: int) -> 
 # 2. URL and Date Processing Utilities
 # ==============================================================================
 
+TRAILING_SLASH_DOMAINS = (
+    "mothership.sg",
+    "vulcanpost.com",
+    "mustsharenews.com",
+    "ricemedia.co",
+)
+
+
 def canonicalize_url(raw_url: str) -> str:
-    """Normalize URL by stripping tracking parameters, hash, and trailing slash."""
+    """Normalize URL by stripping tracking parameters and enforcing canonical domain & trailing slash rules."""
     u = str(raw_url or "").strip()
     if not u:
         return ""
@@ -229,7 +251,13 @@ def canonicalize_url(raw_url: str) -> str:
     elif host.startswith("www."):
         host = bare_host
 
-    path = re.sub(r"/+$", "", p.path or "") or "/"
+    path = p.path or "/"
+    if any(bare_host == d or bare_host.endswith("." + d) for d in TRAILING_SLASH_DOMAINS):
+        clean_path = re.sub(r"/+$", "", path)
+        path = f"{clean_path}/" if clean_path else "/"
+    else:
+        path = re.sub(r"/+$", "", path) or "/"
+
     kept_q = [
         (k, v)
         for k, v in urllib.parse.parse_qsl(p.query, keep_blank_values=False)
@@ -398,13 +426,8 @@ def normalize_sponsors_raw(value: Any) -> List[str]:
         cleaned = clean_sponsor_name(item)
         if not cleaned:
             continue
-        # Ambiguous "gov" resolution
         if cleaned.lower() == "gov":
-            for sp in ["gov.sg", "Ministry of Foreign Affairs"]:
-                if sp.lower() not in seen:
-                    seen.add(sp.lower())
-                    result.append(sp)
-            continue
+            cleaned = "gov.sg"
 
         if cleaned.lower() not in seen:
             seen.add(cleaned.lower())

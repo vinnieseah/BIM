@@ -8,7 +8,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const KNOWN_PUBLISHERS = [
     "the straits times", "straits times", "cna", "channel newsasia",
     "mothership", "mothership.sg", "8 days", "8days", "rice media",
-    "asiaone", "business times", "the business times", "msn", "today"
+    "asiaone", "business times", "the business times", "mustsharenews",
+    "must share news", "ms news", "msn", "today"
   ];
 
   function extractRawSponsor(rec) {
