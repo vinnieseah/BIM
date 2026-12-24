@@ -335,14 +335,7 @@ class BigQueryDataService:
 
     def __init__(self):
         self.client = self._init_client()
-        try:
-            self.client_us = bigquery.Client(
-                project=self.client.project,
-                location="US",
-                credentials=getattr(self.client, "_credentials", None),
-            )
-        except Exception:
-            self.client_us = self.client
+        self.client_us = self.client
         self._dict_cache = None
         self._dict_cache_time = 0
         self._dict_cache_mtime = None
@@ -4087,14 +4080,7 @@ class BigQueryDataService:
     def _allocate_next_sponsor_id(self) -> str:
         """Durable, concurrency-safe sponsor ID allocation using atomic sequence in raw_ingestion.
         Safe across multiple independent processes, worker pools, and deployed instances."""
-        us_client = getattr(self, "client_us", None)
-        if us_client is None:
-            us_client = bigquery.Client(
-                project=self.client.project,
-                credentials=getattr(self.client, "_credentials", None),
-                location="US",
-            )
-            self.client_us = us_client
+        us_client = self.client
 
         seq_table = f"`{PROJECT_ID}.raw_ingestion.sponsor_id_sequence`"
         alloc_sql = f"""
@@ -6095,7 +6081,7 @@ class BigQueryDataService:
                 "content_text": (r["content_text"] or "")[:300]
             })
 
-        # Fetch discrete 5-point checkpoints from raw_ingestion.telegram_metrics (US location)
+        # Fetch discrete 5-point checkpoints from raw_ingestion.telegram_metrics (asia-southeast1 location)
         checkpoint_data = {
             "checkpoints": ["1h", "3h", "8h", "24h", "48h"],
             "series": [],
@@ -6114,7 +6100,7 @@ class BigQueryDataService:
                 m_config = bigquery.QueryJobConfig(query_parameters=[
                     bigquery.ArrayQueryParameter("nids", "STRING", telegram_post_ids)
                 ])
-                m_rows = list(self.client.query(metrics_sql, location="US", job_config=m_config).result())
+                m_rows = list(self.client.query(metrics_sql, job_config=m_config).result())
                 
                 posts_metrics = {}
                 for mr in m_rows:

@@ -288,7 +288,7 @@ def ingest_telegram(
 
     if not raw_posts:
         logger.info("Fetching raw Telegram posts from BigQuery raw_ingestion cache...")
-        bq = get_bigquery_client(location="US")
+        bq = get_bigquery_client()
         date_filter = "loaded_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 7 DAY)"
         if start_date and end_date:
             date_filter = f"published_at >= '{start_date} 00:00:00+08' AND published_at < '{end_date} 00:00:00+08'"

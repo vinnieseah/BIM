@@ -12,8 +12,9 @@ from typing import Dict, List, Optional
 # Singapore Time (UTC+8)
 SGT_TZ = timezone(timedelta(hours=8))
 
-# BigQuery Project & Datasets
+# BigQuery Project & Datasets (Unified Singapore Region: asia-southeast1)
 GCP_PROJECT = os.environ.get("GCP_PROJECT", "asiaone-generative-ai")
+BQ_LOCATION = os.environ.get("BQ_LOCATION", "asia-southeast1")
 BQ_DATASET = os.environ.get("BQ_DATASET", "branded_content")
 BQ_RAW_DATASET = os.environ.get("BQ_RAW_DATASET", "raw_ingestion")
 

@@ -25,12 +25,13 @@ _CLIENT: Optional[bigquery.Client] = None
 
 
 def get_bigquery_client(project: Optional[str] = None, location: Optional[str] = None) -> bigquery.Client:
-    """Returns BigQuery client."""
+    """Returns unified BigQuery client defaulting to Singapore (asia-southeast1)."""
     global _CLIENT
-    if location:
-        return bigquery.Client(project=project or config.GCP_PROJECT, location=location)
+    loc = location or config.BQ_LOCATION
+    if location and location != config.BQ_LOCATION:
+        return bigquery.Client(project=project or config.GCP_PROJECT, location=loc)
     if _CLIENT is None:
-        _CLIENT = bigquery.Client(project=project or config.GCP_PROJECT)
+        _CLIENT = bigquery.Client(project=project or config.GCP_PROJECT, location=loc)
     return _CLIENT
 
 
@@ -311,7 +312,7 @@ def merge_metrics(
     if not observations:
         return 0
 
-    bq = client or get_bigquery_client(location="US")
+    bq = client or get_bigquery_client()
     target_table = f"`{config.GCP_PROJECT}.{config.BQ_RAW_DATASET}.telegram_metrics`"
 
     formatted_obs = []
@@ -467,8 +468,7 @@ def fetch_due_metrics_posts(
     as_of: Optional[datetime] = None,
 ) -> List[Dict[str, Any]]:
     """Retrieves Telegram sponsored and potentially sponsored posts (including unresolved) that have pending/due checkpoints."""
-    bq_asia = client or get_bigquery_client(location="asia-southeast1")
-    bq_us = get_bigquery_client(location="US")
+    bq = client or get_bigquery_client()
     posts_by_id: Dict[str, Dict[str, Any]] = {}
 
     # 1. Confirmed and unresolved sponsored posts in branded_content.sponsors
@@ -480,7 +480,7 @@ def fetch_due_metrics_posts(
           AND s.published_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 49 HOUR)
           AND s.deleted_at IS NULL
         """
-        for r in bq_asia.query(query).result():
+        for r in bq.query(query).result():
             p = dict(r)
             key = str(p.get("record_id") or "")
             if key:
@@ -496,7 +496,7 @@ def fetch_due_metrics_posts(
         WHERE published_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 49 HOUR)
           AND is_sponsored = TRUE
         """
-        for r in bq_us.query(raw_q).result():
+        for r in bq.query(raw_q).result():
             nid = f"{r.channel}:{r.message_id}"
             pid = str(r.post_id)
             matched = posts_by_id.get(nid) or posts_by_id.get(pid)
@@ -524,7 +524,7 @@ def merge_raw_telegram_posts(
     if not posts:
         return 0
 
-    bq = client or get_bigquery_client(location="US")
+    bq = client or get_bigquery_client()
     target_table = f"`{config.GCP_PROJECT}.{config.BQ_RAW_DATASET}.{config.BQ_TELEGRAM_POSTS_TABLE}`"
 
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -669,7 +669,7 @@ def fetch_telegram_channel_cursors(
     and applies an overlap offset to guarantee no dropped messages across missed runs.
     Returns {channel_username: min_id}.
     """
-    bq = client or get_bigquery_client(location="US")
+    bq = client or get_bigquery_client()
     query = f"""
     SELECT LOWER(channel) as channel, MAX(message_id) as last_message_id
     FROM `{config.GCP_PROJECT}.{config.BQ_RAW_DATASET}.{config.BQ_TELEGRAM_POSTS_TABLE}`
@@ -697,7 +697,7 @@ def log_operation_event(
 ) -> None:
     """Logs an operational event to raw_ingestion.operations_log."""
     try:
-        bq = client or get_bigquery_client(location="US")
+        bq = client or get_bigquery_client()
         table = f"`{config.GCP_PROJECT}.{config.BQ_RAW_DATASET}.{config.BQ_OPERATIONS_LOG_TABLE}`"
         event_id = str(uuid.uuid4())
         now_iso = datetime.now(timezone.utc).isoformat()

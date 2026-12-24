@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- BIM V3.0 BigQuery Production Schema Definitions (Consolidated 5 Physical Tables)
 -- Datasets:
---   - asiaone-generative-ai.raw_ingestion (Location: US)
+--   - asiaone-generative-ai.raw_ingestion (Location: asia-southeast1)
 --   - asiaone-generative-ai.branded_content (Location: asia-southeast1)
 --
 -- Authoritative architecture: Exactly 5 permanent physical tables.
@@ -126,7 +126,7 @@ CLUSTER BY sponsor_id, primary_industry;
 -- 1. `sponsors` (16 columns) — Authoritative repository for all sponsored and branded content placements.
 -- 2. `dictionary` (6 columns) — Authoritative brand and sponsor registry maintaining canonical entity names and taxonomy.
 --
--- Dataset: raw_ingestion (US)
+-- Dataset: raw_ingestion (asia-southeast1)
 -- 3. `telegram_posts` (15 columns) — Immutable raw ingestion log for native Telegram messages collected via MTProto API.
 -- 4. `telegram_metrics` (12 columns) — Single source of truth for time-series engagement metrics (baseline, 1h, 3h, 8h, 24h, 48h).
 -- 5. `operations_log` (12 columns) — Unified operational, audit, and pipeline execution log for all BIM ingestion and review events.
