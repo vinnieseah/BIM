@@ -175,7 +175,7 @@ def classify_new_brand(
     context_text: str = "",
     title: str = "",
 ) -> Dict[str, Any]:
-    """Classifies a newly detected brand into one of the 22 canonical industries using Gemini 2.5 Flash."""
+    """Classifies a newly detected brand into one of the 22 canonical industries using Gemini 3.5 Flash."""
     client = get_genai_client()
     if not client:
         return {

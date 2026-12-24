@@ -147,7 +147,7 @@ def normalize_publisher(name: Optional[str]) -> Optional[str]:
 
 # AI Classifier & Grounding Settings
 VERTEX_LOCATION = os.environ.get("VERTEX_LOCATION", "asia-southeast1")
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
 
 # Metrics Tracking Checkpoints
 TRACKING_INTERVALS: List[str] = ["1h", "3h", "8h", "24h", "48h"]

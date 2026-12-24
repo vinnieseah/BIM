@@ -51,7 +51,8 @@ SELECT
     CASE
         WHEN 'telegram' IN UNNEST(s.source_platform) THEN 'Telegram'
         WHEN 'website' IN UNNEST(s.source_platform) THEN 'Website'
-        ELSE 'Website'
+        WHEN EXISTS(SELECT 1 FROM UNNEST(s.source_platform) p WHERE p IN ('facebook', 'instagram', 'threads', 'whatsapp', 'messenger', 'audience_network')) OR s.content_type = 'meta_ad' THEN 'Meta Ads'
+        ELSE 'Other'
     END AS dashboard_platform,
     s.content_type,
     CASE
@@ -72,9 +73,6 @@ SELECT
     ARRAY_LENGTH(s.media_urls) AS media_count,
     s.scraped_at,
     s.review_status,
-    s.review_reason,
-    s.manual_correction,
-    s.sponsorship_status,
     s.deleted_at,
     s.deleted_by,
     s.deletion_reason,
@@ -591,10 +589,17 @@ class BigQueryDataService:
             p_name = f"{prefix}platform"
             plat_val = filters["platform"]
             if str(plat_val).lower() in ("website", "web", "article"):
-                conditions.append("(dashboard_platform = 'Article' OR dashboard_platform = 'Website')")
+                conditions.append("dashboard_platform = 'Website'")
+            elif str(plat_val).lower() == "telegram":
+                conditions.append("dashboard_platform = 'Telegram'")
+            elif str(plat_val).lower() in ("meta", "meta ads", "meta_ads", "facebook", "instagram"):
+                conditions.append("dashboard_platform = 'Meta Ads'")
             else:
                 conditions.append(f"dashboard_platform = @{p_name}")
                 params.append(bigquery.ScalarQueryParameter(p_name, "STRING", plat_val))
+        else:
+            if not filters.get("include_legacy_meta"):
+                conditions.append("dashboard_platform IN ('Website', 'Telegram')")
 
         if filters.get("display_format") and filters["display_format"] != "All":
             p_name = f"{prefix}display_format"
@@ -2161,9 +2166,16 @@ class BigQueryDataService:
             plat_val = filters["platform"]
             if str(plat_val).lower() in ("website", "web", "article"):
                 conditions.append("EXISTS (SELECT 1 FROM UNNEST(platforms) plt WHERE LOWER(plt) IN ('website', 'web', 'article'))")
+            elif str(plat_val).lower() == "telegram":
+                conditions.append("EXISTS (SELECT 1 FROM UNNEST(platforms) plt WHERE LOWER(plt) = 'telegram')")
+            elif str(plat_val).lower() in ("meta", "meta ads", "meta_ads", "facebook", "instagram"):
+                conditions.append("EXISTS (SELECT 1 FROM UNNEST(platforms) plt WHERE LOWER(plt) = 'meta ads')")
             else:
                 conditions.append(f"EXISTS (SELECT 1 FROM UNNEST(platforms) plt WHERE LOWER(plt) = LOWER(@{p_name}))")
                 params.append(bigquery.ScalarQueryParameter(p_name, "STRING", plat_val))
+        else:
+            if not filters.get("include_legacy_meta"):
+                conditions.append("EXISTS (SELECT 1 FROM UNNEST(platforms) plt WHERE plt IN ('Website', 'Telegram'))")
 
         if filters.get("display_format") and filters["display_format"] != "All":
             p_name = f"{prefix}display_format"
@@ -2614,6 +2626,8 @@ class BigQueryDataService:
         if filters.get("publisher") and filters["publisher"] != "All":
             pre_conds.append("publisher = @pre_publisher")
             pre_params.append(bigquery.ScalarQueryParameter("pre_publisher", "STRING", filters["publisher"]))
+        if not filters.get("include_legacy_meta"):
+            pre_conds.append("dashboard_platform IN ('Website', 'Telegram')")
         pre_where = " AND ".join(pre_conds)
 
         where_sql, params = self._build_explorer_where_clause(filters, prefix="ce_")
@@ -2841,7 +2855,7 @@ class BigQueryDataService:
                 s.published_at AS updated_at
             FROM {SPONSORS_TABLE} s
             WHERE s.deleted_at IS NULL
-              AND s.record_id NOT LIKE 'meta_%'
+              AND ('website' IN UNNEST(s.source_platform) OR 'telegram' IN UNNEST(s.source_platform))
               AND (
                   s.review_status = 'Completed'
                   OR (s.review_status = 'Pending' AND s.review_flag NOT IN ('No Review', 'Done', 'auto_passed'))
@@ -3064,7 +3078,7 @@ class BigQueryDataService:
                 s.published_at AS updated_at
             FROM {SPONSORS_TABLE} s
             WHERE s.deleted_at IS NULL
-              AND s.record_id NOT LIKE 'meta_%'
+              AND ('website' IN UNNEST(s.source_platform) OR 'telegram' IN UNNEST(s.source_platform))
               AND (
                   s.review_status = 'Completed'
                   OR (s.review_status = 'Pending' AND s.review_flag NOT IN ('No Review', 'Done', 'auto_passed'))
@@ -3158,7 +3172,7 @@ class BigQueryDataService:
         status: str = "Pending"
     ) -> Dict[str, Any]:
         """Paginated queue for HITL review page reading from consolidated sponsors table."""
-        where_clauses = ["s.deleted_at IS NULL", "s.record_id NOT LIKE 'meta_%'"]
+        where_clauses = ["s.deleted_at IS NULL", "('website' IN UNNEST(s.source_platform) OR 'telegram' IN UNNEST(s.source_platform))"]
         params = []
 
         is_done_flag = review_flag in ("Done", "Completed")
@@ -6012,7 +6026,7 @@ class BigQueryDataService:
         """Fetch consolidated campaigns across publishers with placement and platform counts."""
         where_conds = [
             "s.deleted_at IS NULL",
-            "s.record_id NOT LIKE 'meta_%'",
+            "('website' IN UNNEST(s.source_platform) OR 'telegram' IN UNNEST(s.source_platform))",
             "s.campaign_id IS NOT NULL"
         ]
         params = []
@@ -6084,7 +6098,7 @@ class BigQueryDataService:
             s.native_post_id
         FROM `{PROJECT_ID}.{DATASET_ID}.sponsors` s
         WHERE s.deleted_at IS NULL 
-          AND s.record_id NOT LIKE 'meta_%'
+          AND ('website' IN UNNEST(s.source_platform) OR 'telegram' IN UNNEST(s.source_platform))
           AND s.campaign_id = @cid
         ORDER BY s.published_at DESC
         """
@@ -6222,8 +6236,8 @@ class BigQueryDataService:
         """Fetch list of distinct advertisers with placement counts, publisher usage, and platform breakdown."""
         where_conds = [
             "s.deleted_at IS NULL",
-            "s.record_id NOT LIKE 'meta_%'",
-            "COALESCE(io.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)]) IS NOT NULL"
+            "('website' IN UNNEST(s.source_platform) OR 'telegram' IN UNNEST(s.source_platform))",
+            "COALESCE(s.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)]) IS NOT NULL"
         ]
         params = []
         if start_date:
@@ -6292,7 +6306,7 @@ class BigQueryDataService:
             MIN(s.published_at) AS first_published,
             MAX(s.published_at) AS last_published
         FROM `{PROJECT_ID}.{DATASET_ID}.sponsors` s
-        WHERE s.deleted_at IS NULL AND s.record_id NOT LIKE 'meta_%'
+        WHERE s.deleted_at IS NULL AND ('website' IN UNNEST(s.source_platform) OR 'telegram' IN UNNEST(s.source_platform))
         GROUP BY 1
         ORDER BY total_placements DESC
         """
