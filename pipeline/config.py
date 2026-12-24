@@ -88,7 +88,6 @@ SPONSORS_COLUMNS: List[str] = [
     "title",
     "content_text",
     "published_at",
-    "published_end",
     "sponsors_raw",
     "media_urls",
     "scraped_at",

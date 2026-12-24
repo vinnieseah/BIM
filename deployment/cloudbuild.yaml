@@ -6,7 +6,7 @@ steps:
       - '-f'
       - 'deployment/pipeline.Dockerfile'
       - '-t'
-      - 'asia-southeast1-docker.pkg.dev/asiaone-generative-ai/bim-repository/bim-weekly-ingestion:stage4-latest'
+      - 'asia-southeast1-docker.pkg.dev/asiaone-generative-ai/bim-repository/bim-weekly-ingestion:stage5-latest'
       - '.'
   - name: 'gcr.io/cloud-builders/docker'
     id: 'build-dashboard'
@@ -15,11 +15,11 @@ steps:
       - '-f'
       - 'deployment/dashboard.Dockerfile'
       - '-t'
-      - 'asia-southeast1-docker.pkg.dev/asiaone-generative-ai/cloud-run-source-deploy/bim-dashboard:stage4-latest'
+      - 'asia-southeast1-docker.pkg.dev/asiaone-generative-ai/cloud-run-source-deploy/bim-dashboard:stage5-latest'
       - '.'
 images:
-  - 'asia-southeast1-docker.pkg.dev/asiaone-generative-ai/bim-repository/bim-weekly-ingestion:stage4-latest'
-  - 'asia-southeast1-docker.pkg.dev/asiaone-generative-ai/cloud-run-source-deploy/bim-dashboard:stage4-latest'
+  - 'asia-southeast1-docker.pkg.dev/asiaone-generative-ai/bim-repository/bim-weekly-ingestion:stage5-latest'
+  - 'asia-southeast1-docker.pkg.dev/asiaone-generative-ai/cloud-run-source-deploy/bim-dashboard:stage5-latest'
 timeout: '1200s'
 options:
   logging: CLOUD_LOGGING_ONLY

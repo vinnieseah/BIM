@@ -77,14 +77,10 @@ def merge_sponsors(
             "title": str(r.get("title") or ""),
             "content_text": str(r.get("content_text") or r.get("content") or ""),
             "published_at": pub_at_str,
-            "published_end": None,
             "sponsors_raw": r.get("sponsors_raw") or r.get("raw_sponsors") or [],
             "media_urls": r.get("media_urls") or [],
             "scraped_at": now_iso,
             "native_post_id": r.get("native_post_id"),
-            "native_url": r.get("native_url"),
-            "author_id": r.get("author_id"),
-            "author_name": r.get("author_name"),
             "sponsorship_evidence": r.get("sponsorship_evidence"),
             "disclosure_type": r.get("disclosure_type"),
             "campaign_id": r.get("campaign_id"),
@@ -103,14 +99,10 @@ def merge_sponsors(
         title,
         content_text,
         TIMESTAMP(published_at) AS published_at,
-        TIMESTAMP(published_end) AS published_end,
         sponsors_raw,
         media_urls,
         TIMESTAMP(scraped_at) AS scraped_at,
         native_post_id,
-        native_url,
-        author_id,
-        author_name,
         sponsorship_evidence,
         disclosure_type,
         campaign_id,
@@ -123,7 +115,6 @@ def merge_sponsors(
         sponsors_raw = S.sponsors_raw,
         sponsorship_evidence = COALESCE(S.sponsorship_evidence, T.sponsorship_evidence),
         native_post_id = COALESCE(S.native_post_id, T.native_post_id),
-        native_url = COALESCE(S.native_url, T.native_url),
         disclosure_type = COALESCE(S.disclosure_type, T.disclosure_type),
         campaign_id = COALESCE(S.campaign_id, T.campaign_id),
         package_id = COALESCE(S.package_id, T.package_id),
@@ -131,15 +122,15 @@ def merge_sponsors(
     WHEN NOT MATCHED THEN
       INSERT (
         record_id, source_platform, content_type, publisher, content_url, title,
-        content_text, published_at, published_end, sponsors_raw, media_urls,
-        scraped_at, review_status, native_post_id, native_url, author_id,
-        author_name, sponsorship_evidence, disclosure_type, campaign_id, package_id
+        content_text, published_at, sponsors_raw, media_urls,
+        scraped_at, review_status, native_post_id,
+        sponsorship_evidence, disclosure_type, campaign_id, package_id
       )
       VALUES (
         S.record_id, S.source_platform, S.content_type, S.publisher, S.content_url, S.title,
-        S.content_text, S.published_at, S.published_end, S.sponsors_raw, S.media_urls,
-        S.scraped_at, 'pending', S.native_post_id, S.native_url, S.author_id,
-        S.author_name, S.sponsorship_evidence, S.disclosure_type, S.campaign_id, S.package_id
+        S.content_text, S.published_at, S.sponsors_raw, S.media_urls,
+        S.scraped_at, 'pending', S.native_post_id,
+        S.sponsorship_evidence, S.disclosure_type, S.campaign_id, S.package_id
       )
     """
 
@@ -159,14 +150,10 @@ def merge_sponsors(
                         bigquery.ScalarQueryParameter("title", bigquery.enums.SqlTypeNames.STRING, r["title"]),
                         bigquery.ScalarQueryParameter("content_text", bigquery.enums.SqlTypeNames.STRING, r["content_text"]),
                         bigquery.ScalarQueryParameter("published_at", bigquery.enums.SqlTypeNames.STRING, r["published_at"]),
-                        bigquery.ScalarQueryParameter("published_end", bigquery.enums.SqlTypeNames.STRING, r["published_end"]),
                         bigquery.ArrayQueryParameter("sponsors_raw", bigquery.enums.SqlTypeNames.STRING, r["sponsors_raw"]),
                         bigquery.ArrayQueryParameter("media_urls", bigquery.enums.SqlTypeNames.STRING, r["media_urls"]),
                         bigquery.ScalarQueryParameter("scraped_at", bigquery.enums.SqlTypeNames.STRING, r["scraped_at"]),
                         bigquery.ScalarQueryParameter("native_post_id", bigquery.enums.SqlTypeNames.STRING, r["native_post_id"]),
-                        bigquery.ScalarQueryParameter("native_url", bigquery.enums.SqlTypeNames.STRING, r["native_url"]),
-                        bigquery.ScalarQueryParameter("author_id", bigquery.enums.SqlTypeNames.STRING, r["author_id"]),
-                        bigquery.ScalarQueryParameter("author_name", bigquery.enums.SqlTypeNames.STRING, r["author_name"]),
                         bigquery.ScalarQueryParameter("sponsorship_evidence", bigquery.enums.SqlTypeNames.STRING, r["sponsorship_evidence"]),
                         bigquery.ScalarQueryParameter("disclosure_type", bigquery.enums.SqlTypeNames.STRING, r["disclosure_type"]),
                         bigquery.ScalarQueryParameter("campaign_id", bigquery.enums.SqlTypeNames.STRING, r["campaign_id"]),
@@ -377,7 +364,6 @@ def merge_metrics(
 
         formatted_obs.append({
             "record_id": rec_id,
-            "native_post_id": str(obs.get("native_post_id") or f"{ch}:{mid}"),
             "channel": str(ch),
             "message_id": mid,
             "checkpoint": str(obs.get("checkpoint") or obs.get("checkpoint_interval") or "1h"),
@@ -386,8 +372,8 @@ def merge_metrics(
             "views": obs.get("views"),
             "forwards": obs.get("forwards"),
             "reactions": obs.get("reactions"),
-            "comments": obs.get("comments"),
             "status": str(obs.get("status") or obs.get("checkpoint_status") or "captured"),
+            "reaction_breakdown": obs.get("reaction_breakdown") or [],
         })
 
     merge_sql = f"""
@@ -395,7 +381,6 @@ def merge_metrics(
     USING (
       SELECT
         record_id,
-        native_post_id,
         channel,
         message_id,
         checkpoint,
@@ -404,8 +389,13 @@ def merge_metrics(
         views,
         forwards,
         reactions,
-        comments,
-        status
+        status,
+        ARRAY(
+          SELECT AS STRUCT
+            CAST(rb.emoji AS STRING) AS emoji,
+            CAST(rb.count AS INT64) AS count
+          FROM UNNEST(reaction_breakdown) rb
+        ) AS reaction_breakdown
       FROM UNNEST(@observations)
     ) AS S
     ON T.channel = S.channel AND T.message_id = S.message_id AND T.checkpoint = S.checkpoint
@@ -414,18 +404,18 @@ def merge_metrics(
         views = S.views,
         forwards = S.forwards,
         reactions = S.reactions,
-        comments = S.comments,
         status = S.status,
         captured_at = S.captured_at,
-        post_age_seconds = S.post_age_seconds
+        post_age_seconds = S.post_age_seconds,
+        reaction_breakdown = S.reaction_breakdown
     WHEN NOT MATCHED THEN
       INSERT (
-        record_id, native_post_id, channel, message_id, checkpoint,
-        captured_at, post_age_seconds, views, forwards, reactions, comments, status
+        record_id, channel, message_id, checkpoint,
+        captured_at, post_age_seconds, views, forwards, reactions, status, reaction_breakdown
       )
       VALUES (
-        S.record_id, S.native_post_id, S.channel, S.message_id, S.checkpoint,
-        S.captured_at, S.post_age_seconds, S.views, S.forwards, S.reactions, S.comments, S.status
+        S.record_id, S.channel, S.message_id, S.checkpoint,
+        S.captured_at, S.post_age_seconds, S.views, S.forwards, S.reactions, S.status, S.reaction_breakdown
       )
     """
 
@@ -438,7 +428,6 @@ def merge_metrics(
                     bigquery.StructQueryParameter(
                         None,
                         bigquery.ScalarQueryParameter("record_id", bigquery.enums.SqlTypeNames.STRING, str(o["record_id"])),
-                        bigquery.ScalarQueryParameter("native_post_id", bigquery.enums.SqlTypeNames.STRING, str(o["native_post_id"])),
                         bigquery.ScalarQueryParameter("channel", bigquery.enums.SqlTypeNames.STRING, str(o["channel"])),
                         bigquery.ScalarQueryParameter("message_id", bigquery.enums.SqlTypeNames.INT64, int(o["message_id"])),
                         bigquery.ScalarQueryParameter("checkpoint", bigquery.enums.SqlTypeNames.STRING, str(o["checkpoint"])),
@@ -447,8 +436,19 @@ def merge_metrics(
                         bigquery.ScalarQueryParameter("views", bigquery.enums.SqlTypeNames.INT64, o["views"]),
                         bigquery.ScalarQueryParameter("forwards", bigquery.enums.SqlTypeNames.INT64, o["forwards"]),
                         bigquery.ScalarQueryParameter("reactions", bigquery.enums.SqlTypeNames.INT64, o["reactions"]),
-                        bigquery.ScalarQueryParameter("comments", bigquery.enums.SqlTypeNames.INT64, o["comments"]),
                         bigquery.ScalarQueryParameter("status", bigquery.enums.SqlTypeNames.STRING, str(o["status"])),
+                        bigquery.ArrayQueryParameter(
+                            "reaction_breakdown",
+                            bigquery.enums.SqlTypeNames.STRUCT,
+                            [
+                                bigquery.StructQueryParameter(
+                                    None,
+                                    bigquery.ScalarQueryParameter("emoji", bigquery.enums.SqlTypeNames.STRING, str(rb.get("emoji", ""))),
+                                    bigquery.ScalarQueryParameter("count", bigquery.enums.SqlTypeNames.INT64, int(rb.get("count", 0))),
+                                )
+                                for rb in o.get("reaction_breakdown", [])
+                            ]
+                        ),
                     )
                     for o in formatted_obs
                 ],
@@ -493,7 +493,7 @@ def fetch_due_metrics_posts(
     # 1. Confirmed and unresolved sponsored posts in branded_content.sponsors
     try:
         query = f"""
-        SELECT s.record_id, s.publisher, s.native_post_id, s.native_url, s.content_url, s.published_at
+        SELECT s.record_id, s.publisher, s.native_post_id, s.content_url, s.published_at
         FROM `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_SPONSORS_TABLE}` s
         WHERE 'telegram' IN UNNEST(s.source_platform)
           AND s.published_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 49 HOUR)
@@ -577,7 +577,7 @@ def merge_raw_telegram_posts(
             "is_sponsored": bool(p.get("is_sponsored", False)),
             "sponsors_raw": p.get("sponsors_raw") or [],
             "sponsorship_evidence": p.get("sponsorship_evidence"),
-            "raw_data": str(p.get("raw_data")) if p.get("raw_data") else None,
+            "linked_article_ids": p.get("linked_article_ids") or [],
             "loaded_at": now_iso,
             "updated_at": now_iso,
         })
@@ -589,8 +589,7 @@ def merge_raw_telegram_posts(
         post_id, channel, channel_id, message_id, publisher, post_url,
         TIMESTAMP(published_at) AS published_at, text, views, forwards,
         reactions_count, media_urls, destination_urls, is_sponsored,
-        sponsors_raw, sponsorship_evidence,
-        SAFE.PARSE_JSON(raw_data) AS raw_data,
+        sponsors_raw, sponsorship_evidence, linked_article_ids,
         TIMESTAMP(loaded_at) AS loaded_at,
         TIMESTAMP(updated_at) AS updated_at
       FROM UNNEST(@posts)
@@ -606,20 +605,20 @@ def merge_raw_telegram_posts(
         is_sponsored = S.is_sponsored,
         sponsors_raw = S.sponsors_raw,
         sponsorship_evidence = S.sponsorship_evidence,
-        raw_data = COALESCE(S.raw_data, T.raw_data),
+        linked_article_ids = CASE WHEN ARRAY_LENGTH(S.linked_article_ids) > 0 THEN S.linked_article_ids ELSE T.linked_article_ids END,
         updated_at = S.updated_at
     WHEN NOT MATCHED THEN
       INSERT (
         post_id, channel, channel_id, message_id, publisher, post_url,
         published_at, text, views, forwards, reactions_count, media_urls,
         destination_urls, is_sponsored, sponsors_raw, sponsorship_evidence,
-        raw_data, loaded_at, updated_at
+        linked_article_ids, loaded_at, updated_at
       )
       VALUES (
         S.post_id, S.channel, S.channel_id, S.message_id, S.publisher, S.post_url,
         S.published_at, S.text, S.views, S.forwards, S.reactions_count, S.media_urls,
         S.destination_urls, S.is_sponsored, S.sponsors_raw, S.sponsorship_evidence,
-        S.raw_data, S.loaded_at, S.updated_at
+        S.linked_article_ids, S.loaded_at, S.updated_at
       )
     """
 
@@ -647,7 +646,7 @@ def merge_raw_telegram_posts(
                         bigquery.ScalarQueryParameter("is_sponsored", "BOOL", bool(r["is_sponsored"])),
                         bigquery.ArrayQueryParameter("sponsors_raw", bigquery.enums.SqlTypeNames.STRING, r["sponsors_raw"]),
                         bigquery.ScalarQueryParameter("sponsorship_evidence", bigquery.enums.SqlTypeNames.STRING, r["sponsorship_evidence"]),
-                        bigquery.ScalarQueryParameter("raw_data", bigquery.enums.SqlTypeNames.STRING, r["raw_data"]),
+                        bigquery.ArrayQueryParameter("linked_article_ids", bigquery.enums.SqlTypeNames.STRING, r["linked_article_ids"]),
                         bigquery.ScalarQueryParameter("loaded_at", bigquery.enums.SqlTypeNames.STRING, str(r["loaded_at"])),
                         bigquery.ScalarQueryParameter("updated_at", bigquery.enums.SqlTypeNames.STRING, str(r["updated_at"])),
                     )

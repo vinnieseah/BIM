@@ -178,3 +178,51 @@ def test_campaign_and_package_clustering():
     assert r3["campaign_id"] is None
     assert r3["package_id"] is None
 
+
+def test_campaign_flight_window_max_days_guard():
+    from pipeline.classifier.campaigns import cluster_campaigns_and_packages
+    # Three placements with same title and sponsor spaced 12 days apart:
+    # Day 0, Day 12, Day 24.
+    # Day 0 to Day 24 is 24 days > max_flight_days (21).
+    # Transitive chaining must NOT merge Day 0 and Day 24 into a single infinite flight.
+    recs = [
+        {
+            "record_id": "flight_day0",
+            "publisher": "Mothership",
+            "source_platform": ["website"],
+            "title": "Four Star Year End Furniture Fair",
+            "published_at": "2026-11-01T10:00:00Z",
+            "sponsors_raw": ["Four Star Industries"],
+            "content_url": "https://mothership.sg/fourstar-1",
+        },
+        {
+            "record_id": "flight_day12",
+            "publisher": "Mothership",
+            "source_platform": ["website"],
+            "title": "Four Star Year End Furniture Fair",
+            "published_at": "2026-11-13T10:00:00Z",
+            "sponsors_raw": ["Four Star Industries"],
+            "content_url": "https://mothership.sg/fourstar-2",
+        },
+        {
+            "record_id": "flight_day30",
+            "publisher": "Mothership",
+            "source_platform": ["website"],
+            "title": "Four Star Year End Furniture Fair",
+            "published_at": "2026-12-05T10:00:00Z",
+            "sponsors_raw": ["Four Star Industries"],
+            "content_url": "https://mothership.sg/fourstar-3",
+        },
+    ]
+
+    clustered = cluster_campaigns_and_packages(recs, max_flight_days=21)
+    r_d0 = next(r for r in clustered if r["record_id"] == "flight_day0")
+    r_d12 = next(r for r in clustered if r["record_id"] == "flight_day12")
+    r_d30 = next(r for r in clustered if r["record_id"] == "flight_day30")
+
+    # Day 0 and Day 12 are within 12 days -> same campaign
+    assert r_d0["campaign_id"] == r_d12["campaign_id"]
+    # Day 30 is 22 days after Day 12 and 34 days after Day 0 -> distinct flight / cannot be chained
+    assert r_d30["campaign_id"] != r_d0["campaign_id"]
+
+

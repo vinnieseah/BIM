@@ -65,7 +65,7 @@ SELECT
     s.published_at,
     DATE(s.published_at, 'Asia/Singapore') AS published_date,
     DATETIME(s.published_at, 'Asia/Singapore') AS published_datetime_sgt,
-    s.published_end,
+    CAST(NULL AS TIMESTAMP) AS published_end,
     s.sponsors_raw,
     CAST([] AS ARRAY<STRUCT<related_record_id STRING, related_url STRING, platform STRING, publisher STRING, relationship_type STRING, discovery_method STRING, title STRING, discovered_at TIMESTAMP>>) AS related_content,
     ARRAY_TO_STRING(s.media_urls, ' | ') AS media_urls,
@@ -73,13 +73,13 @@ SELECT
     s.scraped_at,
     s.review_status,
     s.deleted_at,
-    s.deleted_by,
-    s.deletion_reason,
+    CAST(NULL AS STRING) AS deleted_by,
+    CAST(NULL AS STRING) AS deletion_reason,
 
     s.native_post_id,
-    s.native_url,
-    s.author_id,
-    s.author_name,
+    s.content_url AS native_url,
+    CAST(NULL AS STRING) AS author_id,
+    CAST(NULL AS STRING) AS author_name,
     s.sponsorship_evidence,
     s.disclosure_type,
     s.campaign_id,
@@ -2219,13 +2219,12 @@ class BigQueryDataService:
                     views,
                     reactions_count,
                     forwards,
-                    raw_data,
                     loaded_at,
                     ROW_NUMBER() OVER (PARTITION BY post_url ORDER BY loaded_at DESC) AS rn
                 FROM `{PROJECT_ID}.raw_ingestion.telegram_posts`
                 WHERE post_url IN UNNEST(@urls)
             )
-            SELECT post_url, views, reactions_count, forwards, raw_data, loaded_at
+            SELECT post_url, views, reactions_count, forwards, loaded_at
             FROM deduped_posts
             WHERE rn = 1
             """
@@ -2238,13 +2237,6 @@ class BigQueryDataService:
             eng_map: Dict[str, Any] = {}
             for r in rows:
                 top_reactions = None
-                if r.raw_data:
-                    try:
-                        data = json.loads(r.raw_data) if isinstance(r.raw_data, str) else r.raw_data
-                        if isinstance(data, dict):
-                            top_reactions = data.get("reactions_breakdown") or data.get("reactions")
-                    except Exception:
-                        pass
                 eng_map[r.post_url] = {
                     "views": r.views,
                     "reactions_count": r.reactions_count,
@@ -2424,7 +2416,7 @@ class BigQueryDataService:
         us_client = getattr(self, "client_us", self.client)
 
         q_post = f"""
-        SELECT post_id, channel, message_id, publisher, post_url, published_at, text, views, forwards, reactions_count, raw_data
+        SELECT post_id, channel, message_id, publisher, post_url, published_at, text, views, forwards, reactions_count
         FROM `{PROJECT_ID}.raw_ingestion.telegram_posts`
         WHERE post_id = @ident 
            OR post_url = @ident
@@ -2516,17 +2508,21 @@ class BigQueryDataService:
         rx_breakdown.sort(key=lambda x: x["count"], reverse=True)
 
         native_id = ""
-        if post_data.get("channel") and post_data.get("message_id"):
-            native_id = f"{post_data['channel']}:{post_data['message_id']}"
+        channel_val = str(post_data.get("channel") or "").lower().replace("@", "")
+        message_id_val = int(post_data.get("message_id") or 0)
+        if channel_val and message_id_val:
+            native_id = f"{channel_val}:{message_id_val}"
         elif post_data.get("post_id") and ":" in str(post_data.get("post_id")):
             native_id = str(post_data["post_id"])
 
         checkpoints = []
-        if native_id:
+        if channel_val or native_id:
             q_metrics = f"""
-            SELECT checkpoint, captured_at, post_age_seconds, views, reactions, forwards, status
+            SELECT checkpoint, captured_at, post_age_seconds, views, reactions, forwards, status, reaction_breakdown
             FROM `{PROJECT_ID}.raw_ingestion.telegram_metrics`
-            WHERE native_post_id = @nid
+            WHERE (channel = @ch AND message_id = @mid)
+               OR record_id = @rec_id
+               OR record_id LIKE CONCAT('%_', @ch, '_', CAST(@mid AS STRING), '_%')
             ORDER BY CASE checkpoint 
                 WHEN '1h' THEN 1 
                 WHEN '3h' THEN 2 
@@ -2536,7 +2532,9 @@ class BigQueryDataService:
                 ELSE 6 END
             """
             rows_m = list(us_client.query(q_metrics, job_config=bigquery.QueryJobConfig(query_parameters=[
-                bigquery.ScalarQueryParameter("nid", "STRING", native_id)
+                bigquery.ScalarQueryParameter("ch", "STRING", channel_val),
+                bigquery.ScalarQueryParameter("mid", "INT64", message_id_val),
+                bigquery.ScalarQueryParameter("rec_id", "STRING", str(post_data.get("post_id") or "")),
             ])).result())
             for r in rows_m:
                 checkpoints.append({
@@ -5833,18 +5831,29 @@ class BigQueryDataService:
 
         soft_del_sql = f"""
         UPDATE `{PROJECT_ID}.{DATASET_ID}.sponsors`
-        SET
-          deleted_at = CURRENT_TIMESTAMP(),
-          deleted_by = @by,
-          deletion_reason = @reason
+        SET deleted_at = CURRENT_TIMESTAMP()
         WHERE record_id = @rec_id;
         """
         del_cfg = bigquery.QueryJobConfig(query_parameters=[
             bigquery.ScalarQueryParameter("rec_id", "STRING", record_id),
-            bigquery.ScalarQueryParameter("by", "STRING", reviewer),
-            bigquery.ScalarQueryParameter("reason", "STRING", reason or "No sponsor identifiable"),
         ])
         self.client.query(soft_del_sql, job_config=del_cfg).result()
+
+        # Log audit trail to operations_log
+        try:
+            ops_sql = f"""
+            INSERT INTO `{PROJECT_ID}.raw_ingestion.operations_log`
+            (event_id, event_type, actor, status, target_id, affected_record_ids, details_json, timestamp)
+            VALUES (GENERATE_UUID(), 'entity_update', @by, 'SUCCESS', @rec_id, [@rec_id], SAFE.PARSE_JSON(@details), CURRENT_TIMESTAMP());
+            """
+            ops_cfg = bigquery.QueryJobConfig(query_parameters=[
+                bigquery.ScalarQueryParameter("by", "STRING", reviewer or "analyst"),
+                bigquery.ScalarQueryParameter("rec_id", "STRING", record_id),
+                bigquery.ScalarQueryParameter("details", "STRING", json.dumps({"action": "soft_delete", "reason": reason or "No sponsor identifiable"})),
+            ])
+            self.client.query(ops_sql, job_config=ops_cfg).result()
+        except Exception as e:
+            logger.warning(f"Could not log soft-delete audit event to operations_log: {e}")
         print(f"[DELETE_RECORD] record_id={record_id} soft_delete table=branded_content.sponsors status=SUCCESS")
 
         self.bump_data_version()

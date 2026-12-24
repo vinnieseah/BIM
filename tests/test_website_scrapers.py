@@ -99,7 +99,7 @@ def test_build_sponsored_record():
     assert rec["sponsors_raw"] == ["Samsung"]  # deduplicated
     assert rec["sponsorship_status"] == "confirmed"
     assert rec["source_platform"] == ["website"]
-    assert rec["native_url"] == "https://www.asiaone.com/brand/sponsored-post"
+    assert rec["content_url"] == "https://www.asiaone.com/brand/sponsored-post"
 
 
 def test_normalize_articles_deduplication():

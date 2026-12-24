@@ -73,7 +73,7 @@ def build_metric_observation(
     views: Optional[int],
     forwards: Optional[int],
     reactions: Optional[int],
-    comments: Optional[int] = None,
+    reaction_breakdown: Optional[List[Dict[str, Any]]] = None,
     captured_at: Optional[datetime] = None,
     status: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -96,7 +96,7 @@ def build_metric_observation(
     obs_views = views if final_status == "captured" else None
     obs_forwards = forwards if final_status == "captured" else None
     obs_reactions = reactions if final_status == "captured" else None
-    obs_comments = comments if final_status == "captured" else None
+    obs_breakdown = reaction_breakdown if final_status == "captured" else []
 
     # Parse channel and message_id
     channel = "unknown"
@@ -135,7 +135,7 @@ def build_metric_observation(
         "views": obs_views,
         "forwards": obs_forwards,
         "reactions": obs_reactions,
-        "comments": obs_comments,
+        "reaction_breakdown": obs_breakdown or [],
         "status": final_status,
         "checkpoint_status": final_status,
         "view_velocity_per_hour": velocity,
@@ -177,7 +177,7 @@ def track_metrics_for_posts(
         views = int(raw_views) if raw_views is not None else None
         forwards = int(raw_forwards) if raw_forwards is not None else None
         reactions = int(raw_reactions) if raw_reactions is not None else None
-        comments = int(raw_comments) if raw_comments is not None else None
+        reaction_breakdown = post.get("reaction_breakdown") or m.get("reaction_breakdown") or []
 
         for cp in ["1h", "3h", "8h", "24h", "48h"]:
             win_start, win_end = CHECKPOINT_WINDOWS[cp]
@@ -192,7 +192,7 @@ def track_metrics_for_posts(
                     views=views,
                     forwards=forwards,
                     reactions=reactions,
-                    comments=comments,
+                    reaction_breakdown=reaction_breakdown,
                     captured_at=ref_time,
                     status="captured",
                 )

@@ -468,13 +468,11 @@ def build_sponsored_record(
         "title": title.strip() if title else None,
         "content_text": content_text.strip() if content_text else None,
         "published_at": pub_at_utc.isoformat() if pub_at_utc else None,
-        "published_end": None,
         "sponsors_raw": cleaned_sponsors,
         "media_urls": media_urls or [],
         "scraped_at": scraped_at_utc.isoformat(),
         "sponsorship_evidence": sponsorship_evidence.strip() if sponsorship_evidence else None,
         "sponsorship_status": "confirmed" if cleaned_sponsors or sponsorship_evidence else "potential",
         "native_post_id": native_post_id,
-        "native_url": c_url,
         "disclosure_type": "explicit_disclosure" if sponsorship_evidence else "category_tag",
     }
