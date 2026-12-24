@@ -707,8 +707,8 @@ def log_operation_event(
         now_iso = datetime.now(timezone.utc).isoformat()
         insert_sql = f"""
         INSERT INTO {table}
-        (event_id, event_type, actor, status, target_id, affected_record_ids, details, timestamp)
-        VALUES (@event_id, @event_type, @actor, @status, @target_id, @affected_record_ids, SAFE.PARSE_JSON(@details), TIMESTAMP(@timestamp))
+        (event_id, event_type, actor, status, target_id, affected_record_ids, details_json, timestamp)
+        VALUES (@event_id, @event_type, @actor, @status, @target_id, @affected_record_ids, SAFE.PARSE_JSON(@details_json), TIMESTAMP(@timestamp))
         """
         job_config = bigquery.QueryJobConfig(
             query_parameters=[
@@ -718,7 +718,7 @@ def log_operation_event(
                 bigquery.ScalarQueryParameter("status", "STRING", status),
                 bigquery.ScalarQueryParameter("target_id", "STRING", target_id or ""),
                 bigquery.ArrayQueryParameter("affected_record_ids", "STRING", affected_record_ids or []),
-                bigquery.ScalarQueryParameter("details", "STRING", json.dumps(details or {}, default=str)),
+                bigquery.ScalarQueryParameter("details_json", "STRING", json.dumps(details or {}, default=str)),
                 bigquery.ScalarQueryParameter("timestamp", "STRING", now_iso),
             ]
         )
