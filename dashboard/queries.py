@@ -14,7 +14,6 @@ from datetime import datetime, date, timedelta, timezone
 from typing import Dict, Any, List, Optional, Tuple
 import google.auth
 import google.oauth2.credentials
-from cachetools import TTLCache
 from google.cloud import bigquery
 from rapidfuzz import fuzz
 

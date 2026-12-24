@@ -27,7 +27,6 @@ from pipeline import config
 from pipeline.database import (
     fetch_dictionary,
     fetch_pending_classifications,
-    get_bigquery_client,
     merge_industry_output,
 )
 from pipeline.normalize import clean_sponsor_name

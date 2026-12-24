@@ -6,7 +6,7 @@ website publisher scrapers, and metrics tracking checkpoints.
 from __future__ import annotations
 
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 from typing import Dict, List, Optional
 
 # Singapore Time (UTC+8)

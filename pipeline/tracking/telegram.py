@@ -9,14 +9,11 @@ Saves observations to BigQuery `raw_ingestion.telegram_metrics`.
 """
 from __future__ import annotations
 
-import hashlib
 import logging
-import os
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from pipeline import config
 from pipeline.database import fetch_due_metrics_posts, merge_metrics
 
 logger = logging.getLogger("bim.tracking.telegram")

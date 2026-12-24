@@ -12,17 +12,13 @@ Supports:
 """
 from __future__ import annotations
 
-import html
 import logging
 import re
-import unicodedata
 import urllib.parse
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from pipeline.normalize import (
     GENERIC_NON_SPONSORS,
-    PUBLISHER_NAMES,
-    clean_sponsor_name,
     normalize_text,
     split_multiple_sponsors,
 )

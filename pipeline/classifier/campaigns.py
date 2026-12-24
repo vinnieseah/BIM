@@ -12,8 +12,8 @@ import hashlib
 import logging
 import re
 import urllib.parse
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Set, Tuple
+from datetime import datetime
+from typing import Any, Dict, List, Set, Tuple
 
 from pipeline import config
 from pipeline.database import get_bigquery_client

@@ -17,7 +17,7 @@ import re
 import unicodedata
 import urllib.parse
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set
 
 from pipeline import config
 from pipeline.config import normalize_publisher

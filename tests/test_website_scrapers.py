@@ -6,7 +6,6 @@ import pytest
 
 from pipeline import config
 from pipeline.ingestion.website import (
-    ApifyAuthError,
     ApifyClient,
     build_website_run_input,
     normalize_articles,
@@ -16,11 +15,6 @@ from pipeline.normalize import (
     build_sponsored_record,
     canonicalize_url,
     generate_historical_record_id,
-    hash_concat_32,
-    hash_fnv1a_64_dec16,
-    hash_fnv1a_64_hex16,
-    hash_mothership_exact,
-    hash_murmur16,
     is_in_reporting_window,
     parse_date_to_utc,
 )

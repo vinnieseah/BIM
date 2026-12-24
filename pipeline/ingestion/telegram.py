@@ -16,8 +16,8 @@ import json
 import logging
 import os
 import re
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
 
 from pipeline import config
 from pipeline.database import (
@@ -28,10 +28,8 @@ from pipeline.database import (
 )
 from pipeline.ingestion.sponsor_detection import detect_sponsorship, enrich_from_known_articles
 from pipeline.normalize import (
-    SGT,
     deterministic_telegram_record_id,
     normalize_publisher,
-    parse_date_to_utc,
 )
 
 logger = logging.getLogger("bim.ingestion.telegram")

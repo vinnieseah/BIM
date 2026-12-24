@@ -5,7 +5,6 @@ import pytest
 from pipeline.ingestion.sponsor_detection import (
     detect_commercial_disclosure,
     extract_cta_urls,
-    is_commercial_post,
 )
 
 
