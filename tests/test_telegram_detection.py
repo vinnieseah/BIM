@@ -53,3 +53,15 @@ def test_extract_cta_urls():
     assert len(urls) == 2
     assert "https://bit.ly/deal123" in urls
     assert "https://mothership.sg/promo" in urls
+
+
+def test_unresolved_sponsored_telegram_post():
+    # Post has explicit [Ad] disclosure tag, but no explicit brand mentioned in text
+    text = "[Ad] Big weekend flash deals are here! Don't miss out on exclusive discounts."
+    res = detect_commercial_disclosure(text, publisher="Mothership")
+    assert res["is_commercial"] is True
+    assert res["disclosure_type"] == "explicit_tag"
+    assert "explicit_tag" in res["disclosure_type"]
+    # No fabricated sponsor
+    assert res["raw_sponsors"] == []
+

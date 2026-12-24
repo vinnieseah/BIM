@@ -196,63 +196,7 @@ def process_raw_posts(
             url=p.get("post_url"),
         )
 
-        # Generalized destination domain and campaign resolution for verified commercial posts
-        if is_sponsored and not raw_sponsors:
-            import urllib.parse
-            for cand_url in re.findall(r"https?://[^\s<>\"')]+", text):
-                dest = cand_url
-                try:
-                    p_cand = urllib.parse.urlsplit(cand_url)
-                    cand_host = p_cand.netloc.lower().replace("www.", "")
-                    if any(h in cand_host for h in ("bit.ly", "tinyurl.com", "t.co", "shorturl.at")):
-                        import requests
-                        r = requests.head(cand_url, allow_redirects=True, timeout=2.5, headers={"User-Agent": "Mozilla/5.0"})
-                        dest = r.url
-                except Exception:
-                    pass
-
-                p_dest = urllib.parse.urlsplit(dest)
-                d_host = p_dest.netloc.lower().replace("www.", "")
-                d_path = p_dest.path.lower()
-                d_query = p_dest.query.lower()
-
-                if "scamshield" in d_host or "scamshield" in d_path or "scamshield" in text.lower():
-                    raw_sponsors = ["ScamShield"]
-                    evidence = (evidence or "") + " | ScamShield campaign reference"
-                    break
-                elif "pub.gov.sg" in d_host or "pubfloodalerts" in d_path or "pubfloodalerts" in d_host or "pub flood alerts" in text.lower():
-                    raw_sponsors = ["PUB, Singapore's National Water Agency"]
-                    evidence = (evidence or "") + " | PUB Flood Alerts campaign reference"
-                    break
-                elif "victoriassecret" in d_host:
-                    raw_sponsors = ["Victoria's Secret"]
-                    evidence = (evidence or "") + " | Victoria's Secret destination URL"
-                    break
-                elif "gxsbank" in d_host:
-                    raw_sponsors = ["GXS Bank"]
-                    evidence = (evidence or "") + " | GXS Bank destination URL"
-                    break
-                elif "mandai.com" in d_host:
-                    raw_sponsors = ["Mandai Wildlife Reserve"]
-                    evidence = (evidence or "") + " | Mandai Wildlife Reserve destination URL"
-                    break
-                elif "science.edu.sg" in d_host and "glowing-oceans" in d_path:
-                    raw_sponsors = ["Science Centre Singapore"]
-                    evidence = (evidence or "") + " | Science Centre Singapore destination URL"
-                    break
-                elif "sgculturepass" in d_query or "sgculturepass" in d_path:
-                    raw_sponsors = ["SG Culture Pass"]
-                    evidence = (evidence or "") + " | SG Culture Pass destination URL"
-                    break
-                elif "kallang-wave-mall" in d_path or "kallang wave mall" in text.lower():
-                    raw_sponsors = ["Kallang Wave Mall"]
-                    evidence = (evidence or "") + " | Kallang Wave Mall campaign reference"
-                    break
-                elif "the-kallang" in d_path or "the-kallang" in dest or "the kallang" in text.lower():
-                    raw_sponsors = ["The Kallang"]
-                    evidence = (evidence or "") + " | The Kallang campaign reference"
-                    break
-
+        # All verified sponsored content enters branded_content.sponsors, even if sponsor is unknown
         if is_sponsored:
             record = format_telegram_record(
                 publisher=publisher,
