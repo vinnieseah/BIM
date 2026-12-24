@@ -117,16 +117,6 @@ CREATE TABLE IF NOT EXISTS `asiaone-generative-ai.branded_content.sponsors` (
     last_seen_active_at TIMESTAMP OPTIONS(description="Last seen active timestamp"),
     inactive_detected_at TIMESTAMP OPTIONS(description="Inactive detected timestamp")
   > OPTIONS(description="Legacy Meta Ad Library metadata container (retained for historical reference; isolated from active analytics)"),
-  related_content ARRAY<STRUCT<
-    related_record_id STRING OPTIONS(description="Identifier of linked related placement"),
-    related_url STRING OPTIONS(description="URL of linked related placement"),
-    platform STRING OPTIONS(description="Platform of linked related placement"),
-    publisher STRING OPTIONS(description="Publisher of linked related placement"),
-    relationship_type STRING OPTIONS(description="Link relationship type (e.g., CROSS_POST, PACKAGE_COMPONENT)"),
-    discovery_method STRING OPTIONS(description="Method used to associate related placements"),
-    title STRING OPTIONS(description="Title of linked related placement"),
-    discovered_at TIMESTAMP OPTIONS(description="Timestamp when relationship was discovered")
-  >> OPTIONS(description="Array of cross-platform placements belonging to the same commercial package"),
   native_post_id STRING OPTIONS(description="Platform-native item identifier (Telegram message ID or Meta Ad ID)"),
   native_url STRING OPTIONS(description="Platform-native direct URL (e.g., t.me/channel/message_id)"),
   author_id STRING OPTIONS(description="Channel ID, page ID, or author account identifier from source platform"),
@@ -164,9 +154,7 @@ CREATE TABLE IF NOT EXISTS `asiaone-generative-ai.branded_content.dictionary` (
   true_name STRING NOT NULL OPTIONS(description="Canonical display name of the sponsor with proper capitalization and branding"),
   aliases ARRAY<STRING> OPTIONS(description="Array of alternate brand names, colloquial spellings, and historical aliases"),
   primary_industry STRING OPTIONS(description="Authoritative primary industry (strictly one of 22 BIM canonical industries)"),
-  combined_name_pool ARRAY<STRING> OPTIONS(description="Combined search and candidate tokens for fast matching"),
   subsumed_under_id STRING OPTIONS(description="Primary parent sponsor ID for direct child-to-parent hierarchy rollup"),
-  is_event BOOLEAN OPTIONS(description="Boolean flag indicating whether entity is an event rather than an operating company"),
   entity_type STRING OPTIONS(description="Entity category: COMPANY, BRAND, EVENT, GOVERNMENT_AGENCY, EDUCATIONAL_INSTITUTION, PROPERTY, PRODUCT, ORGANISATION"),
   legal_name STRING OPTIONS(description="Full registered corporate legal name (e.g., DBS Bank Ltd, Grab Holdings Inc)"),
   sub_industry STRING OPTIONS(description="Granular business vertical, domain specialization, or sector descriptor"),

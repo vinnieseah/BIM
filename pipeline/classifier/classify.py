@@ -343,7 +343,7 @@ class SponsorDictionary:
             }
 
             names = [tname]
-            for col in ["aliases", "combined_name_pool"]:
+            for col in ["aliases"]:
                 val = r.get(col)
                 if _is_na_scalar(val):
                     continue

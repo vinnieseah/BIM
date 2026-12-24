@@ -20,6 +20,7 @@ credentials.json
 *.key
 
 # Testing & Caching
+scratch/
 .pytest_cache/
 .coverage
 htmlcov/

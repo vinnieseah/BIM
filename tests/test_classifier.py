@@ -20,21 +20,18 @@ def mock_dictionary() -> SponsorDictionary:
             "true_name": "DBS Bank",
             "primary_industry": "Financial Services (Banking, Insurance, FinTech)",
             "aliases": ["DBS", "POSB", "DBS Singapore"],
-            "combined_name_pool": ["DBS Bank", "DBS", "POSB"],
         },
         {
             "sponsor_id": "sp_grab",
             "true_name": "Grab",
             "primary_industry": "Technology & Telecommunications",
             "aliases": ["Grab Singapore", "GrabMart", "GrabFood"],
-            "combined_name_pool": ["Grab", "Grab Singapore"],
         },
         {
             "sponsor_id": "sp_starbucks",
             "true_name": "Starbucks",
             "primary_industry": "Food & Beverage",
             "aliases": ["Starbucks Coffee", "Starbucks Singapore"],
-            "combined_name_pool": ["Starbucks", "Starbucks Coffee"],
         },
     ])
     return load_dictionary(df)

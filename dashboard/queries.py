@@ -68,7 +68,7 @@ SELECT
     DATETIME(s.published_at, 'Asia/Singapore') AS published_datetime_sgt,
     s.published_end,
     s.sponsors_raw,
-    s.related_content,
+    CAST([] AS ARRAY<STRUCT<related_record_id STRING, related_url STRING, platform STRING, publisher STRING, relationship_type STRING, discovery_method STRING, title STRING, discovered_at TIMESTAMP>>) AS related_content,
     ARRAY_TO_STRING(s.media_urls, ' | ') AS media_urls,
     ARRAY_LENGTH(s.media_urls) AS media_count,
     s.scraped_at,
@@ -99,8 +99,8 @@ SELECT
     io.method,
     io.review_flag,
     io.processed_at,
-    d.is_event,
-    COALESCE(NULLIF(TRIM(d.entity_type), ''), IF(d.is_event = TRUE, 'EVENT', 'COMPANY')) AS entity_type,
+    (d.entity_type = 'EVENT') AS is_event,
+    COALESCE(NULLIF(TRIM(d.entity_type), ''), 'COMPANY') AS entity_type,
     NULLIF(TRIM(d.legal_name), '') AS legal_name,
     NULLIF(TRIM(d.sub_industry), '') AS sub_industry,
     COALESCE(NULLIF(TRIM(d.verification_status), ''), 'VERIFIED') AS verification_status,
@@ -378,10 +378,10 @@ class BigQueryDataService:
             d.primary_industry,
             ARRAY_TO_STRING(d.aliases, ' | ') as aliases_str,
             d.aliases,
-            d.combined_name_pool,
+            ARRAY_CONCAT([d.true_name], IFNULL(d.aliases, CAST([] AS ARRAY<STRING>))) AS combined_name_pool,
             NULLIF(TRIM(d.subsumed_under_id), '') AS subsumed_under_id,
-            d.is_event,
-            COALESCE(NULLIF(TRIM(d.entity_type), ''), IF(d.is_event = TRUE, 'EVENT', 'COMPANY')) AS entity_type,
+            (d.entity_type = 'EVENT') AS is_event,
+            COALESCE(NULLIF(TRIM(d.entity_type), ''), 'COMPANY') AS entity_type,
             NULLIF(TRIM(d.legal_name), '') AS legal_name,
             NULLIF(TRIM(d.sub_industry), '') AS sub_industry,
             COALESCE(NULLIF(TRIM(d.verification_status), ''), 'VERIFIED') AS verification_status,
@@ -1377,8 +1377,8 @@ class BigQueryDataService:
                 d.sponsor_id,
                 d.true_name,
                 d.primary_industry,
-                COALESCE(NULLIF(TRIM(d.entity_type), ''), IF(d.is_event = TRUE, 'EVENT', 'COMPANY')) AS entity_type,
-                d.is_event,
+                COALESCE(NULLIF(TRIM(d.entity_type), ''), 'COMPANY') AS entity_type,
+                (d.entity_type = 'EVENT') AS is_event,
                 NULLIF(TRIM(d.legal_name), '') AS legal_name,
                 NULLIF(TRIM(d.sub_industry), '') AS sub_industry,
                 NULLIF(TRIM(d.subsumed_under_id), '') AS subsumed_under_id,
@@ -3966,7 +3966,7 @@ class BigQueryDataService:
 
         # Determine default rel type if not provided
         if not default_rel_type:
-            chk_sql = f"SELECT is_event FROM {DICTIONARY_TABLE} WHERE sponsor_id = @cid LIMIT 1"
+            chk_sql = f"SELECT (entity_type = 'EVENT') AS is_event FROM {DICTIONARY_TABLE} WHERE sponsor_id = @cid LIMIT 1"
             chk_rows = list(self.client.query(chk_sql, job_config=bigquery.QueryJobConfig(query_parameters=[
                 bigquery.ScalarQueryParameter("cid", "STRING", clean_child)
             ])).result())
@@ -4021,7 +4021,7 @@ class BigQueryDataService:
         if clean_child == clean_parent:
             raise ValueError(f"Sponsor '{clean_child}' cannot be assigned as its own parent.")
 
-        chk_sql = f"SELECT is_event, parent_ids FROM {DICTIONARY_TABLE} WHERE sponsor_id = @cid LIMIT 1"
+        chk_sql = f"SELECT (entity_type = 'EVENT') AS is_event, parent_ids FROM {DICTIONARY_TABLE} WHERE sponsor_id = @cid LIMIT 1"
         chk_rows = list(self.client.query(chk_sql, job_config=bigquery.QueryJobConfig(query_parameters=[
             bigquery.ScalarQueryParameter("cid", "STRING", clean_child)
         ])).result())
@@ -4253,11 +4253,10 @@ class BigQueryDataService:
         # 2. Fresh BigQuery lookup by normalized true_name and aliases/pool
         fresh_sp = None
         fresh_sql = f"""
-        SELECT sponsor_id, true_name, primary_industry, aliases, combined_name_pool, subsumed_under_id, is_event
+        SELECT sponsor_id, true_name, primary_industry, aliases, ARRAY_CONCAT([true_name], IFNULL(aliases, CAST([] AS ARRAY<STRING>))) AS combined_name_pool, subsumed_under_id, (entity_type = 'EVENT') AS is_event
         FROM {DICTIONARY_TABLE}
         WHERE LOWER(TRIM(true_name)) = LOWER(@clean_name)
            OR @clean_name_lower IN (SELECT LOWER(TRIM(a)) FROM UNNEST(IFNULL(aliases, CAST([] AS ARRAY<STRING>))) a)
-           OR @clean_name_lower IN (SELECT LOWER(TRIM(p)) FROM UNNEST(IFNULL(combined_name_pool, CAST([] AS ARRAY<STRING>))) p)
         LIMIT 1
         """
         fresh_cfg = bigquery.QueryJobConfig(query_parameters=[
@@ -4294,17 +4293,15 @@ class BigQueryDataService:
                 norm_clause = f"""
                 OR {norm_expr('true_name')} IN UNNEST(@alias_norms)
                 OR EXISTS (SELECT 1 FROM UNNEST(IFNULL(aliases, CAST([] AS ARRAY<STRING>))) a WHERE {norm_expr('a')} IN UNNEST(@alias_norms))
-                OR EXISTS (SELECT 1 FROM UNNEST(IFNULL(combined_name_pool, CAST([] AS ARRAY<STRING>))) p WHERE {norm_expr('p')} IN UNNEST(@alias_norms))
                 """
                 col_params.append(bigquery.ArrayQueryParameter("alias_norms", "STRING", alias_norms))
             col_sql = f"""
-            SELECT sponsor_id, true_name, aliases, combined_name_pool
+            SELECT sponsor_id, true_name, aliases, ARRAY_CONCAT([true_name], IFNULL(aliases, CAST([] AS ARRAY<STRING>))) AS combined_name_pool
             FROM {DICTIONARY_TABLE}
             WHERE sponsor_id != @target_id
               AND (
                 LOWER(TRIM(true_name)) IN UNNEST(@alias_lows)
                 OR EXISTS (SELECT 1 FROM UNNEST(IFNULL(aliases, CAST([] AS ARRAY<STRING>))) a WHERE LOWER(TRIM(a)) IN UNNEST(@alias_lows))
-                OR EXISTS (SELECT 1 FROM UNNEST(IFNULL(combined_name_pool, CAST([] AS ARRAY<STRING>))) p WHERE LOWER(TRIM(p)) IN UNNEST(@alias_lows))
                 {norm_clause}
               )
             LIMIT 5
@@ -4436,11 +4433,6 @@ class BigQueryDataService:
                         SELECT a
                         FROM UNNEST(IFNULL(aliases, CAST([] AS ARRAY<STRING>))) a
                         WHERE a IS NOT NULL AND TRIM(a) != '' AND LOWER(TRIM(a)) NOT IN UNNEST(@remove_aliases)
-                    ),
-                    combined_name_pool = ARRAY(
-                        SELECT p
-                        FROM UNNEST(IFNULL(combined_name_pool, CAST([] AS ARRAY<STRING>))) p
-                        WHERE p IS NOT NULL AND TRIM(p) != '' AND (LOWER(TRIM(p)) = LOWER(true_name) OR LOWER(TRIM(p)) NOT IN UNNEST(@remove_aliases))
                     )
                 WHERE sponsor_id = @sp_id
                 """
@@ -4458,16 +4450,6 @@ class BigQueryDataService:
                         SELECT DISTINCT a
                         FROM UNNEST(ARRAY_CONCAT(IFNULL(aliases, CAST([] AS ARRAY<STRING>)), @new_aliases)) a
                         WHERE a IS NOT NULL AND TRIM(a) != '' AND LOWER(TRIM(a)) != LOWER(true_name)
-                    ),
-                    combined_name_pool = ARRAY(
-                        SELECT DISTINCT p
-                        FROM UNNEST(ARRAY_CONCAT(
-                            [true_name],
-                            IFNULL(aliases, CAST([] AS ARRAY<STRING>)),
-                            IFNULL(combined_name_pool, CAST([] AS ARRAY<STRING>)),
-                            @new_aliases
-                        )) p
-                        WHERE p IS NOT NULL AND TRIM(p) != ''
                     )
                 WHERE sponsor_id = @sp_id
                 """
@@ -4480,8 +4462,8 @@ class BigQueryDataService:
             if should_set_event:
                 evt_sql = f"""
                 UPDATE {DICTIONARY_TABLE}
-                SET is_event = @is_event
-                WHERE sponsor_id = @sp_id AND is_event IS NULL
+                SET entity_type = IF(@is_event = TRUE, 'EVENT', 'COMPANY')
+                WHERE sponsor_id = @sp_id AND (entity_type IS NULL OR entity_type = 'COMPANY')
                 """
                 evt_cfg = bigquery.QueryJobConfig(query_parameters=[
                     bigquery.ScalarQueryParameter("is_event", "BOOL", is_event),
@@ -4580,10 +4562,8 @@ class BigQueryDataService:
             bigquery.ScalarQueryParameter("tname", "STRING", clean_name),
             bigquery.ScalarQueryParameter("ind", "STRING", industry or "Others"),
             bigquery.ArrayQueryParameter("aliases", "STRING", clean_aliases_only),
-            bigquery.ArrayQueryParameter("combined", "STRING", combined_arr),
             bigquery.ScalarQueryParameter("parent_id", "STRING", first_pid),
             bigquery.ArrayQueryParameter("parent_ids", "STRING", new_pids),
-            bigquery.ScalarQueryParameter("is_event", "BOOL", eff_new_is_event),
             bigquery.ScalarQueryParameter("entity_type", "STRING", eff_entity_type),
             bigquery.ScalarQueryParameter("legal_name", "STRING", clean_legal_name),
             bigquery.ScalarQueryParameter("sub_industry", "STRING", clean_sub_industry),
@@ -4593,7 +4573,7 @@ class BigQueryDataService:
 
         # Check if sponsor already exists
         check_sql = f"""
-        SELECT sponsor_id, true_name, primary_industry, aliases, subsumed_under_id, is_event
+        SELECT sponsor_id, true_name, primary_industry, aliases, subsumed_under_id, (entity_type = 'EVENT') AS is_event
         FROM {DICTIONARY_TABLE}
         WHERE LOWER(TRIM(true_name)) = LOWER(@clean_name)
         LIMIT 1
@@ -4609,8 +4589,8 @@ class BigQueryDataService:
             assigned_id = self._allocate_next_sponsor_id()
             ins_sql = f"""
             INSERT INTO {DICTIONARY_TABLE}
-            (sponsor_id, true_name, primary_industry, aliases, combined_name_pool, subsumed_under_id, parent_ids, is_event, entity_type, legal_name, sub_industry, verification_status, supporting_evidence, updated_at)
-            VALUES (@assigned_id, @tname, @ind, @aliases, @combined, @parent_id, @parent_ids, @is_event, @entity_type, NULLIF(@legal_name, ''), NULLIF(@sub_industry, ''), @ver_status, NULLIF(@supporting_evidence, ''), CURRENT_TIMESTAMP());
+            (sponsor_id, true_name, primary_industry, aliases, subsumed_under_id, parent_ids, entity_type, legal_name, sub_industry, verification_status, supporting_evidence, updated_at)
+            VALUES (@assigned_id, @tname, @ind, @aliases, @parent_id, @parent_ids, @entity_type, NULLIF(@legal_name, ''), NULLIF(@sub_industry, ''), @ver_status, NULLIF(@supporting_evidence, ''), CURRENT_TIMESTAMP());
             """
             ins_query_params.append(bigquery.ScalarQueryParameter("assigned_id", "STRING", assigned_id))
             ins_config = bigquery.QueryJobConfig(query_parameters=ins_query_params)
@@ -4619,7 +4599,7 @@ class BigQueryDataService:
             was_existing = False
 
         post_sql = f"""
-        SELECT sponsor_id, true_name, primary_industry, aliases, subsumed_under_id, is_event
+        SELECT sponsor_id, true_name, primary_industry, aliases, subsumed_under_id, (entity_type = 'EVENT') AS is_event
         FROM {DICTIONARY_TABLE}
         WHERE LOWER(TRIM(true_name)) = LOWER(@clean_name)
         LIMIT 1
@@ -5449,8 +5429,6 @@ class BigQueryDataService:
           true_name = @tname,
           primary_industry = @ind,
           aliases = @aliases,
-          combined_name_pool = @combined,
-          is_event = @is_event,
           entity_type = @entity_type,
           legal_name = NULLIF(@legal_name, ''),
           sub_industry = NULLIF(@sub_industry, ''),
@@ -5464,8 +5442,6 @@ class BigQueryDataService:
             bigquery.ScalarQueryParameter("tname", "STRING", new_true_name),
             bigquery.ScalarQueryParameter("ind", "STRING", new_industry or "Unclassified"),
             bigquery.ArrayQueryParameter("aliases", "STRING", clean_aliases),
-            bigquery.ArrayQueryParameter("combined", "STRING", combined_arr),
-            bigquery.ScalarQueryParameter("is_event", "BOOL", eff_is_event),
             bigquery.ScalarQueryParameter("entity_type", "STRING", eff_entity_type),
             bigquery.ScalarQueryParameter("legal_name", "STRING", new_legal_name),
             bigquery.ScalarQueryParameter("sub_industry", "STRING", new_sub_industry),
@@ -5601,7 +5577,6 @@ class BigQueryDataService:
         UPDATE {DICTIONARY_TABLE}
         SET
           aliases = @aliases,
-          combined_name_pool = @combined,
           updated_at = CURRENT_TIMESTAMP()
         WHERE sponsor_id = @target_id;
 
