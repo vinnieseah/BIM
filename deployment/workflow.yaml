@@ -22,7 +22,7 @@ main:
           - audit_error: ""
           - total_added: 0
           - sql_select: "SELECT pipeline_run_id, status, IFNULL(error_message, '') AS error_message, (COALESCE(CAST(JSON_VALUE(website_stats_json, '$.added') AS INT64), 0) + COALESCE(CAST(JSON_VALUE(telegram_stats_json, '$.added') AS INT64), 0)) AS total_added "
-          - sql_from: '${"FROM `" + project_id + ".branded_content.ingestion_runs` WHERE started_at >= TIMESTAMP_SUB(TIMESTAMP(\x27" + workflow_start_iso + "\x27), INTERVAL 60 SECOND) ORDER BY started_at DESC LIMIT 1"}'
+          - sql_from: '${"FROM `" + project_id + ".raw_ingestion.ingestion_runs` WHERE started_at >= TIMESTAMP_SUB(TIMESTAMP(\x27" + workflow_start_iso + "\x27), INTERVAL 60 SECOND) ORDER BY started_at DESC LIMIT 1"}'
 
     - log_ingestion_start:
         call: sys.log

@@ -1,601 +1,318 @@
-﻿<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>BIM</title>
-  <meta name="description" content="Production BIM Business Intelligence Dashboard connected live to BigQuery datasets comparing weekly sponsored content, publishers, industries, and creative signals.">
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2.31.0">
-  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png?v=2.31.0">
-  <link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png?v=2.31.0">
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=2.31.0">
-  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v=2.31.0">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BIM — Sponsored Content Intelligence</title>
+  <meta name="description" content="Production BIM Business Intelligence Dashboard connected live to BigQuery datasets for Singapore news publishers.">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=3.2.0">
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png?v=3.2.0">
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=3.2.0">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v=3.2.0">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css?v=2.31.0">
-  <!-- Chart.js CDN -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <!-- Lucide Icons -->
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <link rel="stylesheet" href="/static/style.css?v=3.2.3">
 </head>
 <body>
 
-  <!-- 1. TOP BLACK HEADER -->
-  <header class="top-header">
-    <div class="header-inner header-flex">
-      <div>
-        <div class="header-title-row">
-          <span class="brand-bim">BIM</span>
-          <h1 class="header-title">Business Intelligence Dashboard</h1>
-        </div>
-      </div>
-      <nav class="header-nav">
-        <a href="/" class="nav-link active">Dashboard</a>
-        <span class="nav-divider">|</span>
-        <a href="/review" class="nav-link nav-review">
-          Review <span class="review-badge" id="main-nav-review-badge">--</span>
-        </a>
-        <span class="nav-divider">|</span>
-        <a href="/pipeline-monitor" class="nav-link">Pipeline Monitor</a>
-      </nav>
-    </div>
+<div id="bim-widget-collection">
+  <!-- Top Navigation Header -->
+  <header class="top">
+    <div class="brand"><b>BIM</b> / asiaone</div>
+    <nav class="navigation" aria-label="Main navigation">
+      <a href="/" class="nav-btn" aria-selected="true">Dashboard</a>
+      <a href="/review" class="nav-btn" aria-selected="false">Review · <span id="nav-review-badge">0</span></a>
+      <a href="/pipeline-monitor" class="nav-btn" aria-selected="false">Pipeline Monitor</a>
+    </nav>
   </header>
 
-  <!-- 2. KPI INFORMATION BAND -->
-  <section class="kpi-band">
-    <div class="kpi-grid" id="market-kpi-grid">
-      <!-- KPI 1: SPONSORED CONTENT -->
-      <div class="kpi-item" id="kpi-content-box" title="Exact value: ...">
-        <i data-lucide="file-check-2" class="kpi-icon"></i>
-        <div class="kpi-value-row">
-          <span class="kpi-value" id="kpi-content-val">...</span>
-        </div>
-        <div class="kpi-label">Sponsored Content</div>
-        <div class="kpi-footer">
-          <div class="kpi-delta positive" id="kpi-content-delta">
-            ... vs previous 4 weeks
-          </div>
-        </div>
+  <!-- Main Shell -->
+  <main class="shell" id="bpw-dashboard">
+    <!-- Market Overview Header & Date Selector -->
+    <div class="between market-header-row" style="align-items: flex-end; gap: 14px; flex-wrap: wrap;">
+      <div>
+        <h1>Market overview</h1>
+        <div class="muted" style="margin-top:4px;" id="bpw-period-label">27 Jul 2026 – 23 Aug 2026 · Latest 4 Complete Weeks · Singapore</div>
       </div>
+      <div class="date-control-bar" style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <!-- Quick Date Presets -->
+        <div class="seg date-seg" id="bpw-date-presets" aria-label="Date presets">
+          <button type="button" data-preset="4w" aria-pressed="true">4 Weeks</button>
+          <button type="button" data-preset="7d" aria-pressed="false">7 Days</button>
+          <button type="button" data-preset="30d" aria-pressed="false">30 Days</button>
+          <button type="button" data-preset="ytd" aria-pressed="false">2026 YTD</button>
+          <button type="button" data-preset="all" aria-pressed="false">All Dates</button>
+        </div>
 
-      <!-- KPI 2: SPONSORED PACKAGES -->
-      <div class="kpi-item" id="kpi-packages-box" title="Exact value: ...">
-        <i data-lucide="layers" class="kpi-icon"></i>
-        <div class="kpi-value-row">
-          <span class="kpi-value" id="kpi-packages-val">...</span>
+        <!-- Custom Date Range Controls -->
+        <div class="date-inputs-pill" style="display: flex; align-items: center; gap: 6px; background: #ffffff; padding: 4px 8px 4px 12px; border-radius: 20px; border: 1px solid #e5e5ea; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
+          <label for="bpw-start-date" style="font-size: 11px; font-weight: 650; color: #86868b; text-transform: uppercase; letter-spacing: 0.04em;">From</label>
+          <input type="date" id="bpw-start-date" value="2026-07-27" min="2025-01-01" max="2026-12-31" style="border: none; font-size: 12px; font-weight: 550; color: #1d1d1f; background: transparent; outline: none; padding: 2px 4px; font-family: inherit; cursor: pointer;">
+          <span style="color: #c7c7cc; font-size: 12px;">–</span>
+          <label for="bpw-end-date" style="font-size: 11px; font-weight: 650; color: #86868b; text-transform: uppercase; letter-spacing: 0.04em;">To</label>
+          <input type="date" id="bpw-end-date" value="2026-08-23" min="2025-01-01" max="2026-12-31" style="border: none; font-size: 12px; font-weight: 550; color: #1d1d1f; background: transparent; outline: none; padding: 2px 4px; font-family: inherit; cursor: pointer;">
+          <button type="button" id="bpw-date-apply" class="date-apply-btn" style="background: #e46127; color: #ffffff; border: none; border-radius: 14px; padding: 5px 12px; font-size: 11px; font-weight: 650; cursor: pointer; transition: transform 120ms ease, background 120ms ease;">Apply</button>
         </div>
-        <div class="kpi-label">Sponsored Packages</div>
-        <div class="kpi-footer">
-          <div class="kpi-delta positive" id="kpi-packages-delta">
-            ... vs previous 4 weeks
-          </div>
-        </div>
-      </div>
 
-      <!-- KPI 3: UNIQUE SPONSORS -->
-      <div class="kpi-item" id="kpi-sponsors-box" title="Exact value: ...">
-        <i data-lucide="building-2" class="kpi-icon"></i>
-        <div class="kpi-value-row">
-          <span class="kpi-value" id="kpi-sponsors-val">...</span>
-        </div>
-        <div class="kpi-label">Unique Sponsors</div>
-        <div class="kpi-footer">
-          <div class="kpi-delta positive" id="kpi-sponsors-delta">
-            ... vs previous 4 weeks
-          </div>
-        </div>
-      </div>
-
-      <!-- KPI 4: MULTI-PUBLISHER SPONSORS -->
-      <div class="kpi-item" id="kpi-multi-box" title="Exact value: ...">
-        <i data-lucide="share-2" class="kpi-icon"></i>
-        <div class="kpi-value-row">
-          <span class="kpi-value" id="kpi-multi-val">...</span>
-        </div>
-        <div class="kpi-label">Multi-Publisher Sponsors</div>
-        <div class="kpi-footer">
-          <div class="kpi-sub" id="kpi-multi-sub">
-            ... of sponsors
-          </div>
-        </div>
-      </div>
-
-      <!-- KPI 5: PUBLISHERS REACHED -->
-      <div class="kpi-item" id="kpi-pubs-box" title="Exact value: ...">
-        <i data-lucide="globe" class="kpi-icon"></i>
-        <div class="kpi-value-row">
-          <span class="kpi-value" id="kpi-pubs-val">...</span>
-        </div>
-        <div class="kpi-label">Publishers Reached</div>
-        <div class="kpi-footer">
-          <div class="kpi-sub" id="kpi-pubs-sub">
-            ... of monitored publishers
-          </div>
-        </div>
-      </div>
-
-      <!-- KPI 6: INDUSTRIES REPRESENTED -->
-      <div class="kpi-item" id="kpi-inds-box" title="Exact value: ...">
-        <i data-lucide="layout-grid" class="kpi-icon"></i>
-        <div class="kpi-value-row">
-          <span class="kpi-value" id="kpi-inds-val">...</span>
-        </div>
-        <div class="kpi-label">Industries Represented</div>
-        <div class="kpi-footer">
-          <div class="kpi-sub" id="kpi-inds-sub">
-            ... of tracked industries
-          </div>
+        <!-- Live Status Pill -->
+        <div class="live-status-pill">
+          <span class="live-dot"></span>
+          <span class="muted" style="font-weight: 550;">Live BigQuery Data</span>
         </div>
       </div>
     </div>
 
-    <!-- Conditional 4 Brand KPIs (Sales Intelligence View) -->
-    <div class="kpi-grid brand-kpi-grid" id="brand-kpi-grid" style="display: none;">
-      <!-- Brand KPI 1: SPONSORED CONTENT -->
-      <div class="kpi-item" id="bkpi-content-box" title="Observed sponsored content items">
-        <i data-lucide="file-check-2" class="kpi-icon"></i>
-        <div class="kpi-value-row">
-          <span class="kpi-value" id="bkpi-content-val">—</span>
-        </div>
-        <div class="kpi-label">Sponsored Content</div>
-        <div class="kpi-footer">
-          <div class="kpi-sub" id="bkpi-content-sub">Observed sponsored items</div>
-        </div>
-      </div>
-
-      <!-- Brand KPI 2: SPONSORED PACKAGES -->
-      <div class="kpi-item" id="bkpi-packages-box" title="Observed sponsored packages">
-        <i data-lucide="layers" class="kpi-icon"></i>
-        <div class="kpi-value-row">
-          <span class="kpi-value" id="bkpi-packages-val">—</span>
-        </div>
-        <div class="kpi-label">Sponsored Packages</div>
-        <div class="kpi-footer">
-          <div class="kpi-sub" id="bkpi-packages-sub">Campaign package bursts</div>
-        </div>
-      </div>
-
-      <!-- Brand KPI 3: PUBLISHERS USED -->
-      <div class="kpi-item" id="bkpi-pubs-box" title="Monitored publishers used">
-        <i data-lucide="globe" class="kpi-icon"></i>
-        <div class="kpi-value-row">
-          <span class="kpi-value" id="bkpi-pubs-val">—</span>
-        </div>
-        <div class="kpi-label">Publishers Used</div>
-        <div class="kpi-footer">
-          <div class="kpi-sub" id="bkpi-pubs-sub">Competitor & media outlets</div>
-        </div>
-      </div>
-
-      <!-- Brand KPI 4: ASIAONE SPONSORED CONTENT -->
-      <div class="kpi-item kpi-item-asiaone" id="bkpi-ao-box" title="Observed AsiaOne sponsored items">
-        <i data-lucide="award" class="kpi-icon" style="color: var(--primary-orange);"></i>
-        <div class="kpi-value-row">
-          <span class="kpi-value" id="bkpi-ao-val" style="color: var(--primary-orange);">—</span>
-        </div>
-        <div class="kpi-label" style="color: var(--primary-orange); font-weight: 700;">AsiaOne Sponsored Content</div>
-        <div class="kpi-footer">
-          <div class="kpi-sub" id="bkpi-ao-sub" style="font-weight: 600; color: var(--primary-orange);">AsiaOne campaign coverage</div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- 3. MONOCHROME IMAGE DIVIDER STRIP -->
-  <div class="image-divider">
-    <img src="/static/divider.jpg" alt="Singapore pedestrians visual divider">
-  </div>
-
-  <!-- MAIN DASHBOARD CONTENT CONTAINER -->
-  <main class="dashboard-container">
-
-    <!-- 4. GLOBAL FILTER BAR -->
-    <div class="filter-bar-wrapper">
-      <div class="filter-bar">
-        <div class="filter-group">
-          <label class="filter-label" for="filter-date-range">Date Range</label>
-          <select id="filter-date-range" class="filter-control">
-            <option value="latest_1w">Latest Complete Week</option>
-            <option value="latest_4w" selected>Latest 4 Complete Weeks</option>
-            <option value="latest_8w">Latest 8 Complete Weeks</option>
-            <option value="latest_12w">Latest 12 Complete Weeks</option>
-            <option value="ytd">Year to Date</option>
-            <option value="custom">Custom Range</option>
-          </select>
-        </div>
-
-        <div class="filter-group">
-          <label class="filter-label" for="filter-publisher">Publisher</label>
-          <select id="filter-publisher" class="filter-control">
-            <option value="All">All</option>
-          </select>
-        </div>
-
-        <div class="filter-group">
-          <label class="filter-label" for="filter-industry">Industry</label>
-          <select id="filter-industry" class="filter-control">
-            <option value="All">All</option>
-          </select>
-        </div>
-
-        <div class="filter-group">
-          <label class="filter-label" for="filter-platform">Platform</label>
-          <select id="filter-platform" class="filter-control">
-            <option value="All">All</option>
-          </select>
-        </div>
-
-        <div class="filter-group">
-          <label class="filter-label" for="filter-format">Format</label>
-          <select id="filter-format" class="filter-control">
-            <option value="All">All</option>
-          </select>
-        </div>
-
-        <div class="filter-group">
-          <label class="filter-label" for="filter-sponsor-view">Sponsor View</label>
-          <select id="filter-sponsor-view" class="filter-control">
-            <option value="individual" selected>Individual Sponsors</option>
-            <option value="parent_groups">Parent Groups</option>
-          </select>
-        </div>
-
-        <!-- Global Canonical Brand Search -->
-        <div class="filter-group filter-group-brand-search">
-          <label class="filter-label" for="global-brand-search">Canonical Brand Search</label>
-          <div class="brand-search-input-wrapper">
-            <i data-lucide="search" class="brand-search-icon"></i>
-            <input type="text" id="global-brand-search" class="filter-control brand-search-input" placeholder="Search brand, sponsor, alias, event or parent company…" autocomplete="off">
-            <button type="button" id="btn-clear-brand-search" class="brand-search-clear" style="display: none;" title="Clear search">✕</button>
-          </div>
-          <div id="brand-search-autocomplete" class="brand-search-dropdown" style="display: none;"></div>
-        </div>
-
-        <button id="btn-reset-filters" class="reset-btn">
-          <i data-lucide="rotate-ccw" style="width: 14px; height: 14px;"></i> Reset
-        </button>
-      </div>
-
-      <!-- Dedicated Custom Period Row -->
-      <div id="custom-date-row" class="custom-date-expanded-row" style="display: none;">
-        <span class="custom-period-label">CUSTOM PERIOD</span>
-        <div class="custom-date-inputs">
-          <input type="date" id="filter-custom-start" class="filter-date-input">
-          <span class="custom-to-sep">to</span>
-          <input type="date" id="filter-custom-end" class="filter-date-input">
-        </div>
-      </div>
-
-      <!-- Human Review Callout Banner -->
-      <div class="review-info-callout">
-        <i data-lucide="info" style="width:16px; height:16px; color: var(--primary-orange);"></i>
-        <span>Need to review flagged items? Go to <a href="/review">Human Review</a> to open the review workflow.</span>
-      </div>
-    </div>
-
-    <!-- CONDITIONAL BRAND INTELLIGENCE DASHBOARD -->
-    <section id="brand-intelligence-section" class="brand-intelligence-section" style="display: none;">
-      <div id="brand-intelligence-container"></div>
-    </section>
-
-    <!-- 5. LARGE WEEKLY TREND LINE CHART -->
-    <section class="trend-section" id="market-trend-section">
-      <div class="card">
-        <h2 class="section-title">Sponsored Content Over Time (Weekly)</h2>
-        <div class="chart-container">
-          <canvas id="trendChart"></canvas>
-        </div>
-      </div>
-    </section>
-
-    <!-- 6. PUBLISHER ANALYSIS -->
-    <section class="analysis-section" id="market-publisher-section">
-      <div class="section-outer-card">
-        <h2 class="section-title">Publisher Analysis</h2>
-        <div class="two-panel-grid">
-          <!-- Left: Top Publishers Ranked -->
-          <div class="card panel-card">
-            <h3 class="sub-panel-title">Top Publishers by Sponsored Content</h3>
-            <div id="publisher-list" class="bar-list">
-              <!-- Dynamic rows -->
-            </div>
-          </div>
-
-          <!-- Right: Selected Publisher Profile -->
-          <div class="card panel-card" id="pub-profile-container">
-            <div class="profile-header-row">
-              <h3 class="sub-panel-title" style="margin-bottom:0;">Selected Publisher Profile</h3>
-              <div class="compact-select-wrapper">
-                <select id="pub-profile-select" class="compact-orange-dropdown">
-                  <option value="AsiaOne" selected>AsiaOne</option>
-                </select>
-                <i data-lucide="chevron-down" class="dropdown-chevron"></i>
-              </div>
-            </div>
-            
-            <div id="pub-profile-body">
-              <div class="profile-summary-band">
-                <div class="prof-kpi">
-                  <div class="prof-kpi-val" id="pub-kpi-content">0</div>
-                  <div class="prof-kpi-lbl">Sponsored Content</div>
-                </div>
-                <div class="prof-kpi">
-                  <div class="prof-kpi-val" id="pub-kpi-packages">0</div>
-                  <div class="prof-kpi-lbl">Packages</div>
-                </div>
-                <div class="prof-kpi">
-                  <div class="prof-kpi-val" id="pub-kpi-sponsors">0</div>
-                  <div class="prof-kpi-lbl">Unique Sponsors</div>
-                </div>
-              </div>
-
-              <div class="profile-sub-grid">
-                <div class="sub-vis-card">
-                  <div class="sub-vis-title">Top Industries</div>
-                  <div id="pub-profile-industries" class="static-bar-list"></div>
-                </div>
-                <div class="sub-vis-card">
-                  <div class="sub-vis-title">Top Companies</div>
-                  <div id="pub-profile-companies" class="clickable-bar-list"></div>
-                </div>
-                <div class="sub-vis-card">
-                  <div class="sub-vis-title">Format Mix</div>
-                  <div id="pub-profile-formats" class="segmented-format-wrapper"></div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Expandable Inline Company Spotlight beneath Publisher Analysis -->
-        <div id="publisher-spotlight-container" class="spotlight-wrapper" style="display: none;"></div>
-      </div>
-    </section>
-
-    <!-- 7. INDUSTRY ANALYSIS -->
-    <section class="analysis-section" id="market-industry-section">
-      <div class="section-outer-card">
-        <h2 class="section-title">Industry Analysis</h2>
-        <div class="two-panel-grid">
-          <!-- Left: Top Industries Ranked (Lollipop / Ranked-Dot Chart) -->
-          <div class="card panel-card">
-            <h3 class="sub-panel-title">Top Industries by Sponsored Content</h3>
-            <div id="industry-list" class="lollipop-list">
-              <!-- Dynamic dot ranking rows -->
-            </div>
-          </div>
-
-          <!-- Right: Selected Industry Profile -->
-          <div class="card panel-card" id="ind-profile-container">
-            <div class="profile-header-row">
-              <h3 class="sub-panel-title" style="margin-bottom:0;">Selected Industry Profile</h3>
-              <div class="compact-select-wrapper">
-                <select id="ind-profile-select" class="compact-orange-dropdown">
-                  <option value="Financial Services (Banking, Insurance, FinTech)">Financial Services (Banking, Insurance, FinTech)</option>
-                </select>
-                <i data-lucide="chevron-down" class="dropdown-chevron"></i>
-              </div>
-            </div>
-
-            <div id="ind-profile-body">
-              <div class="profile-summary-band">
-                <div class="prof-kpi">
-                  <div class="prof-kpi-val" id="ind-kpi-content">0</div>
-                  <div class="prof-kpi-lbl">Sponsored Content</div>
-                </div>
-                <div class="prof-kpi">
-                  <div class="prof-kpi-val" id="ind-kpi-packages">0</div>
-                  <div class="prof-kpi-lbl">Packages</div>
-                </div>
-                <div class="prof-kpi">
-                  <div class="prof-kpi-val" id="ind-kpi-sponsors">0</div>
-                  <div class="prof-kpi-lbl">Unique Sponsors</div>
-                </div>
-              </div>
-
-              <div class="profile-sub-grid">
-                <div class="sub-vis-card">
-                  <div class="sub-vis-title">Top Companies</div>
-                  <div id="ind-profile-companies" class="clickable-bar-list"></div>
-                </div>
-                <div class="sub-vis-card">
-                  <div class="sub-vis-title">Top Publishers Used</div>
-                  <div id="ind-profile-publishers" class="static-bar-list"></div>
-                </div>
-                <div class="sub-vis-card">
-                  <div class="sub-vis-title">Format Mix</div>
-                  <div id="ind-profile-formats" class="segmented-format-wrapper"></div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Expandable Inline Company Spotlight beneath Industry Analysis -->
-        <div id="industry-spotlight-container" class="spotlight-wrapper" style="display: none;"></div>
-      </div>
-    </section>
-
-    <!-- 8. CROSS-MARKET ANALYSIS (HEATMAPS) -->
-    <section class="analysis-section" id="market-cross-section">
-      <div class="section-outer-card">
-        <h2 class="section-title">Cross-market Analysis</h2>
-        <div class="two-panel-grid heatmap-panel-grid">
-          <!-- Heatmap 1: Industry Presence Across Publishers -->
-          <div class="card panel-card">
-            <h3 class="sub-panel-title">Industry Presence Across Publishers</h3>
-            <div class="heatmap-container heatmap-matrix-ind">
-              <table class="heatmap-table" id="heatmap-ind-pub">
-                <!-- Rendered via JS -->
-              </table>
-            </div>
-            <div class="heatmap-legend">
-              <span>Low</span>
-              <div class="heatmap-legend-bar"></div>
-              <span>High</span>
-            </div>
-          </div>
-
-          <!-- Heatmap 2: Publisher x Format -->
-          <div class="card panel-card">
-            <h3 class="sub-panel-title">Publisher × Format</h3>
-            <div class="heatmap-container heatmap-matrix-compact">
-              <table class="heatmap-table" id="heatmap-pub-fmt">
-                <!-- Rendered via JS -->
-              </table>
-            </div>
-            <div class="heatmap-legend">
-              <span>Low</span>
-              <div class="heatmap-legend-bar"></div>
-              <span>High</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 8B. TELEGRAM ENGAGEMENT (MARKET-WIDE) -->
-    <section class="analysis-section" id="market-telegram-section">
-      <div class="section-outer-card">
-        <div class="tg-section-header-row" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 12px;">
+    <!-- Section A: Overview Grid (Sponsored Content 2fr + Sales Opportunities 1fr) -->
+    <div class="overview">
+      <section class="panel market">
+        <h3>Sponsored content</h3>
+        <div class="market-main">
           <div>
-            <h2 class="section-title" style="margin-bottom: 4px;">Telegram Engagement</h2>
-            <p class="section-subtitle" style="font-size: 12px; color: var(--text-muted); margin: 0;">Verified views and reactions from monitored Telegram channels</p>
+            <div class="hero" id="hero-content-val">—</div>
+            <div class="muted">Confirmed placements</div>
+            <div class="delta" id="hero-content-delta">Calculating delta...</div>
           </div>
-          <button type="button" class="btn-toggle-tg-posts" id="btn-toggle-tg-market" style="font-size: 12px; font-weight: 600; background: var(--bg-card); border: 1px solid var(--border-light); padding: 6px 14px; border-radius: var(--radius-sm); cursor: pointer; display: flex; align-items: center; gap: 6px; color: var(--text-main);">
-            <i data-lucide="list" style="width: 14px; height: 14px;"></i> View Recent Posts
-          </button>
-        </div>
-
-        <div class="tg-summary-grid">
-          <!-- Card 1: Total Posts -->
-          <div class="tg-summary-card">
-            <div class="tg-summary-label">Observed Posts</div>
-            <div class="tg-summary-value" id="market-tg-posts">—</div>
-            <div class="tg-summary-sub">Monitored channel posts</div>
-          </div>
-
-          <!-- Card 2: Total Views -->
-          <div class="tg-summary-card">
-            <div class="tg-summary-label">Recorded Views</div>
-            <div class="tg-summary-value" id="market-tg-views">—</div>
-            <div class="tg-summary-sub">Accumulated post reads</div>
-          </div>
-
-          <!-- Card 3: Total Reactions -->
-          <div class="tg-summary-card">
-            <div class="tg-summary-label">Recorded Reactions</div>
-            <div class="tg-summary-value" id="market-tg-reactions">—</div>
-            <div class="tg-summary-sub">Audience emoji responses</div>
+          <div class="weeks" id="bpw-weeks">
+            <div class="week"><strong>—</strong><i style="height:40px"></i><span>W1</span></div>
+            <div class="week"><strong>—</strong><i style="height:60px"></i><span>W2</span></div>
+            <div class="week"><strong>—</strong><i style="height:80px"></i><span>W3</span></div>
+            <div class="week"><strong>—</strong><i style="height:70px"></i><span>W4</span></div>
           </div>
         </div>
-
-        <!-- Full-Width Top Reactions Breakdown Panel -->
-        <div class="tg-breakdown-panel card" style="margin-top: 14px; padding: 12px 18px; background: #FFFFFF; border: 1px solid var(--border-light); border-radius: var(--radius-sm); box-shadow: var(--shadow-sm);">
-          <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
-            <div class="tg-summary-label" style="margin: 0;">Top Reactions Breakdown</div>
-            <div class="tg-emojis-container" id="market-tg-emojis" style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
-              <span style="font-size: 12px; color: var(--text-muted);">Loading reactions...</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Collapsible Telegram Posts Table -->
-        <div id="market-tg-posts-container" style="display: none; margin-top: 16px;">
-          <div class="spotlight-table-wrapper" style="overflow-x: auto; max-height: 420px; padding-bottom: 16px; margin-bottom: 8px;">
-            <table class="data-table spotlight-table">
-              <thead>
-                <tr>
-                  <th style="min-width: 90px;">Date</th>
-                  <th style="min-width: 110px;">Publisher</th>
-                  <th style="min-width: 140px;">Sponsor</th>
-                  <th class="num-col" style="min-width: 80px; text-align: right;">Views</th>
-                  <th class="num-col" style="min-width: 80px; text-align: right;">Reactions</th>
-                  <th style="min-width: 120px;">Top Reactions</th>
-                  <th style="min-width: 220px;">Headline / Text Snippet</th>
-                  <th style="min-width: 60px;">Link</th>
-                </tr>
-              </thead>
-              <tbody id="market-tg-posts-tbody">
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 9. ADVERTISER INTELLIGENCE -->
-    <section class="analysis-section" id="market-competitor-section">
-      <div class="section-outer-card">
-        <h2 class="section-title">Advertiser Intelligence</h2>
-        <div class="competitor-grid">
-          <!-- A. Top Companies Overall -->
-          <div class="card panel-card competitor-card">
-            <h3 class="sub-panel-title">Top Companies (Overall)</h3>
-            <div id="competitor-top-companies-list" class="clickable-bar-list competitor-company-rank-list"></div>
-          </div>
-
-          <!-- B. Longest-running Campaigns -->
-          <div class="card panel-card competitor-card">
-            <h3 class="sub-panel-title">Longest-running Campaigns</h3>
-            <div id="competitor-longest-campaigns" class="timeline-list"></div>
-          </div>
-
-          <!-- C. AsiaOne Advertiser Opportunities -->
-          <div class="card panel-card competitor-card">
-            <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px; flex-wrap: wrap; gap: 6px;">
-              <div>
-                <h3 class="sub-panel-title" style="margin-bottom: 2px;">AsiaOne Advertiser Opportunities</h3>
-                <div class="sub-panel-subtitle" style="font-size:11.5px; color:var(--text-muted); margin:0;">Active across competitors in selected period · 0 observed AsiaOne content</div>
-              </div>
-              <button type="button" id="btn-view-all-opps" class="btn-secondary-sm" style="font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-light); background: #FFFFFF; cursor: pointer; color: var(--text-main); display: inline-flex; align-items: center; gap: 4px;">
-                <i data-lucide="external-link" style="width: 12px; height: 12px;"></i> View All (<span id="opps-total-count">0</span>)
-              </button>
-            </div>
-            <div id="advertiser-opportunities-list" class="advertiser-opportunities-container"></div>
-          </div>
-
-          <!-- D. Recent Sponsored Content Preview -->
-          <div class="card panel-card competitor-card">
-            <h3 class="sub-panel-title" style="margin-bottom: 12px;">Recent Sponsored Content</h3>
-            <div id="recent-sponsored-content-list" class="recent-content-list"></div>
-            <div style="margin-top: 14px; text-align: center;">
-              <a href="/content" class="cta-btn" style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 7px 16px; text-decoration: none; border-radius: var(--radius-sm);">
-                View All in Content Explorer <i data-lucide="arrow-right" style="width: 13px; height: 13px;"></i>
-              </a>
-            </div>
-          </div>
-        </div>
-
-        <!-- Expandable Inline Company Spotlight beneath Competitor Activity -->
-        <div id="competitor-spotlight-container" class="spotlight-wrapper" style="display: none;"></div>
-      </div>
-    </section>
-
-    <!-- Modal: View All Advertiser Opportunities -->
-    <div id="modal-all-opps" class="modal-backdrop" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 9999; align-items: center; justify-content: center; padding: 20px;">
-      <div class="modal-card" style="background: #FFFFFF; border-radius: 8px; width: 100%; max-width: 900px; max-height: 85vh; display: flex; flex-direction: column; box-shadow: 0 10px 25px rgba(0,0,0,0.2); overflow: hidden;">
-        <div style="padding: 16px 20px; border-bottom: 1px solid var(--border-light); display: flex; justify-content: space-between; align-items: center;">
+        <div class="market-metrics">
           <div>
-            <h3 style="margin: 0; font-size: 16px; font-weight: 700; color: #16181B;">AsiaOne Advertiser Opportunities</h3>
-            <p style="margin: 2px 0 0 0; font-size: 12px; color: var(--text-muted);">Active competitor advertisers in selected period with no observed AsiaOne content</p>
+            <div class="metric-num" id="kpi-adv-val">—</div>
+            <div class="muted" id="kpi-adv-sub">Advertisers · — multi-publisher</div>
           </div>
-          <button type="button" id="btn-close-all-opps" style="background: none; border: none; font-size: 20px; color: #64748B; cursor: pointer; padding: 4px 8px; line-height: 1;">&times;</button>
+          <div>
+            <div class="metric-num" id="kpi-ao-val">—</div>
+            <div class="muted">AsiaOne placement share</div>
+          </div>
+          <div>
+            <div class="metric-num" id="kpi-pkg-val">—</div>
+            <div class="muted">Inferred packages</div>
+          </div>
         </div>
-        <div id="modal-all-opps-body" style="padding: 16px 20px; overflow-y: auto; flex: 1;">
-          <!-- Populated by JS -->
+      </section>
+
+      <section class="panel darkpanel opportunity" style="background:#202022!important;color:#fff!important">
+        <div>
+          <h3>Sales opportunities</h3>
+          <div class="hero" id="kpi-opps-val">25</div>
+          <p class="muted">Advertisers active with competitors, not observed on AsiaOne.</p>
         </div>
+        <button class="prospect-button cursor-interaction" id="btn-view-prospects" data-prospect="true">View prospects ↗</button>
+      </section>
+    </div>
+
+    <!-- Section B: Advertiser Intelligence -->
+    <div class="between sectiontitle">
+      <h2>Advertiser intelligence</h2>
+      <span class="muted">Select an advertiser</span>
+    </div>
+    <section class="panel adv-panel">
+      <div class="between">
+        <div class="seg" id="bpw-filters">
+          <button data-filter="all" aria-pressed="true">All advertisers</button>
+          <button data-filter="prospects" aria-pressed="false">Prospects</button>
+          <button data-filter="asiaone" aria-pressed="false">AsiaOne</button>
+        </div>
+        <input id="bpw-search" type="search" placeholder="Search advertiser" aria-label="Search advertiser">
+      </div>
+      <div class="advrow header">
+        <div>Advertiser</div>
+        <div class="industry">Industry</div>
+        <div class="num">Placements</div>
+        <div class="num">Publishers</div>
+        <div class="date">Last seen</div>
+      </div>
+      <div id="bpw-ads">
+        <div class="loading-state" style="padding: 24px; text-align: center; color: #888;">Loading advertisers from BigQuery...</div>
+      </div>
+      <button class="more cursor-interaction" data-more="true" id="bpw-more">Show all advertisers</button>
+    </section>
+
+    <!-- Section C: Selected Advertiser Header & Platform Picker -->
+    <div class="between sectiontitle" id="bpw-selected-header" style="align-items: flex-end; gap: 12px; flex-wrap: wrap;">
+      <div>
+        <h2 id="bpw-selected">GXS Bank</h2>
+        <div id="bpw-profile" class="muted" style="margin-top:3px">Financial services · 4 publishers</div>
+      </div>
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <label class="platform-picker" id="bpw-campaign-picker">
+          <span>Campaign</span>
+          <select class="platform" id="bpw-campaign" aria-label="Select campaign" style="max-width: 260px; text-overflow: ellipsis;">
+            <option value="all" selected>All Campaigns</option>
+          </select>
+        </label>
+        <label class="platform-picker">
+          <span>Platform</span>
+          <select class="platform" id="bpw-platform" aria-label="Performance platform">
+            <option value="telegram" selected>Telegram</option>
+            <option value="website">Website</option>
+            <option value="instagram">Instagram</option>
+            <option value="tiktok">TikTok</option>
+            <option value="facebook">Facebook</option>
+          </select>
+        </label>
       </div>
     </div>
 
+    <!-- Section C2: Performance Widgets (Publisher Line Chart 2fr + 48h Snapshot 1fr) -->
+    <div class="performance-widgets">
+      <section class="panel graph-widget">
+        <div class="between">
+          <h3>Publisher performance</h3>
+          <span class="muted" id="bpw-chart-subtitle">1–48h post age</span>
+        </div>
+        <div class="publishers" id="bpw-publishers" aria-label="Compare publishers"></div>
+        <div class="seg" id="bpw-metrics"></div>
+        <div class="chart" id="bpw-chart"></div>
+      </section>
+
+      <section class="panel darkpanel snapshot-widget" style="background:#202022!important;color:#fff!important">
+        <h3>48-hour performance</h3>
+        <div class="muted" id="bpw-summary-label">Views · observations</div>
+        <div id="bpw-results"></div>
+      </section>
+    </div>
+
+    <!-- Section D: Telegram Reactions (Compact Table) -->
+    <section class="panel reaction-section compact-reactions" id="bpw-emoji-area">
+      <div class="between">
+        <h3>Telegram reactions</h3>
+        <span class="muted" id="bpw-emoji-subtitle">48h · observations</span>
+      </div>
+      <div class="emoji-grid" id="bpw-emojis"></div>
+    </section>
+
+    <!-- Section E: Cross-Market Analysis (Heatmap) -->
+    <section class="panel cross">
+      <div class="between" style="align-items: center; margin-bottom: 2px;">
+        <div>
+          <h2>Cross-market analysis</h2>
+          <div class="muted" style="margin-top:2px">Sponsored placements by industry and publisher</div>
+        </div>
+        <div class="seg" id="bpw-cross-switch">
+          <button data-cross="industry" aria-pressed="true">Industry × Publisher</button>
+          <button data-cross="format" aria-pressed="false">Publisher × Format</button>
+        </div>
+      </div>
+      <div id="bpw-matrix" class="wide-matrix"></div>
+      <div class="compact">
+        <label class="picker">
+          <span class="muted" id="bpw-picker-label">Industry</span>
+          <select id="bpw-picker" aria-label="Industry or publisher"></select>
+        </label>
+        <div id="bpw-tiles" class="tiles"></div>
+      </div>
+      <div class="heatlegend">
+        <span class="muted">Low</span>
+        <span class="heat-ramp"></span>
+        <span class="muted">High</span>
+      </div>
+    </section>
+
+    <!-- Section F: Bottom Split (Publisher Share 1fr + Recent Sponsored Content 1fr) -->
+    <div class="bottom">
+      <section class="panel darkpanel" style="background:#202022!important;color:white!important">
+        <h3>Publisher share</h3>
+        <div id="bpw-rank" class="ranking"></div>
+      </section>
+      <section class="panel">
+        <div class="between">
+          <h3>Recent sponsored content</h3>
+          <button class="prospect-button-sm cursor-interaction" id="btn-open-explorer" style="padding: 6px 12px; font-size: 11.5px; font-weight: 600; border-radius: 14px; background: #f2f2f4; border: 0; cursor: pointer; color: #1d1d1f;">Open Explorer ↗</button>
+        </div>
+        <div class="recent" id="bpw-recent"></div>
+      </section>
+    </div>
   </main>
 
-  <script src="/static/dropdown.js?v=2.31.0"></script>
-  <script src="/static/app.js?v=2.31.0"></script>
-  <script>
-    lucide.createIcons();
-  </script>
+  <!-- Modal: Content Explorer -->
+  <div id="modal-content-explorer" class="bim-modal-backdrop" style="display: none;">
+    <div class="bim-modal-card">
+      <div class="bim-modal-header">
+        <div>
+          <h2 style="font-size: 19px; font-weight: 700; margin: 0;">Content Explorer</h2>
+          <div class="muted" style="margin-top: 3px;">All confirmed sponsored articles & Telegram posts in BigQuery</div>
+        </div>
+        <button type="button" class="bim-modal-close" id="btn-close-explorer" aria-label="Close modal">&times;</button>
+      </div>
+      <div class="bim-modal-toolbar">
+        <input type="search" id="explorer-search" placeholder="Search by headline, sponsor, or keyword…" class="explorer-input">
+        <div class="bim-modal-filters">
+          <select id="explorer-pub-filter" class="explorer-select">
+            <option value="All">All Publishers</option>
+            <option value="AsiaOne">AsiaOne</option>
+            <option value="Mothership">Mothership</option>
+            <option value="The Straits Times">The Straits Times</option>
+            <option value="CNA">CNA</option>
+            <option value="The Business Times">The Business Times</option>
+            <option value="MustShareNews">MustShareNews</option>
+            <option value="8days">8days</option>
+            <option value="Vulcan Post">Vulcan Post</option>
+            <option value="RICE Media">RICE Media</option>
+          </select>
+          <select id="explorer-fmt-filter" class="explorer-select">
+            <option value="All">All Formats</option>
+            <option value="Article">Article</option>
+            <option value="Post">Post</option>
+            <option value="Video">Video</option>
+            <option value="Image">Image</option>
+          </select>
+        </div>
+      </div>
+      <div class="bim-modal-body" id="explorer-table-container">
+        <div class="loading-state" style="padding: 30px; text-align: center; color: #888;">Loading content records...</div>
+      </div>
+      <div class="bim-modal-footer">
+        <div class="muted" id="explorer-total-count">Showing records</div>
+        <div class="pagination-controls" id="explorer-pagination">
+          <button id="explorer-prev" class="btn-page" disabled>Previous</button>
+          <span id="explorer-page-label" class="muted" style="font-weight: 600;">Page 1</span>
+          <button id="explorer-next" class="btn-page">Next</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Sales Prospects / Opportunities -->
+  <div id="modal-prospects" class="bim-modal-backdrop" style="display: none;">
+    <div class="bim-modal-card">
+      <div class="bim-modal-header">
+        <div>
+          <h2 style="font-size: 19px; font-weight: 700; margin: 0;">Sales Opportunities (Prospects)</h2>
+          <div class="muted" style="margin-top: 3px;">Advertisers active on competitor publishers with 0 observed AsiaOne placements</div>
+        </div>
+        <button type="button" class="bim-modal-close" id="btn-close-prospects" aria-label="Close modal">&times;</button>
+      </div>
+      <div class="bim-modal-body" id="prospects-table-container">
+        <div class="loading-state" style="padding: 30px; text-align: center; color: #888;">Loading opportunities...</div>
+      </div>
+      <div class="bim-modal-footer">
+        <div class="muted" id="prospects-count-label">25 high-potential advertiser prospects</div>
+        <button type="button" id="btn-prospects-apply" class="prospect-button-sm" style="background: #202022; color: #fff; padding: 8px 16px; border-radius: 12px; border: 0; cursor: pointer; font-weight: 600;">Filter on Dashboard</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Clean Analyst Footer -->
+  <footer class="app-footer">
+    <div class="between">
+      <span>BIM &copy; 2026 Singapore News Sponsored Content Monitoring</span>
+      <div style="display: flex; align-items: center; gap: 14px;">
+        <a href="/review?tab=dictionary" class="muted" style="text-decoration:none;">Dictionary</a>
+        <span class="muted">&bull;</span>
+        <a href="/pipeline-monitor" class="muted" style="text-decoration:none;">Pipeline Monitor</a>
+        <span class="muted">&bull;</span>
+        <span class="muted" id="footer-version">v3.2.4</span>
+      </div>
+    </div>
+  </footer>
+</div>
+
+<script src="/static/app.js?v=3.2.4"></script>
 </body>
 </html>
-

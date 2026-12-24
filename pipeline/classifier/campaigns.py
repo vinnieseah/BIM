@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
+import urllib.parse
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from pipeline import config
 from pipeline.database import get_bigquery_client
@@ -19,13 +21,73 @@ from pipeline.database import get_bigquery_client
 logger = logging.getLogger("bim.campaigns")
 
 
+def _extract_campaign_evidence(r: Dict[str, Any]) -> Tuple[Set[str], Set[str]]:
+    """
+    Extracts significant campaign tokens (promotional keywords, UTM tags, destination paths)
+    from a placement record. Returns (keywords, campaign_urls).
+    """
+    tokens: Set[str] = set()
+    campaign_urls: Set[str] = set()
+
+    url = str(r.get("content_url") or r.get("native_url") or "")
+    if url:
+        try:
+            p = urllib.parse.urlsplit(url)
+            q = urllib.parse.parse_qs(p.query)
+            for utm in q.get("utm_campaign", []):
+                if len(utm) > 2:
+                    tokens.add(f"utm_{utm.lower()}")
+            # Normalized path
+            clean_path = f"{p.netloc.lower().replace('www.', '')}{p.path.rstrip('/')}"
+            if len(clean_path) > 10:
+                campaign_urls.add(clean_path)
+        except Exception:
+            pass
+
+    title = str(r.get("title") or "").lower()
+    stopwords = {
+        "this", "that", "with", "from", "your", "have", "more", "what", "when",
+        "here", "their", "will", "about", "find", "were", "been", "into", "over",
+        "post", "article", "sponsored", "advertorial", "singapore", "singaporeans"
+    }
+    for word in re.findall(r"[a-z0-9]{4,}", title):
+        if word not in stopwords:
+            tokens.add(word)
+
+    return tokens, campaign_urls
+
+
+def _has_campaign_evidence(r1: Dict[str, Any], r2: Dict[str, Any]) -> bool:
+    """
+    Evaluates whether two placements from the same advertiser share sufficient evidence
+    of a common promotional initiative (matching campaign tokens, URLs, or topics).
+    """
+    toks1, urls1 = _extract_campaign_evidence(r1)
+    toks2, urls2 = _extract_campaign_evidence(r2)
+
+    # 1. Exact common destination path or UTM campaign tag
+    if urls1.intersection(urls2):
+        return True
+    utm1 = {t for t in toks1 if t.startswith("utm_")}
+    utm2 = {t for t in toks2 if t.startswith("utm_")}
+    if utm1 and utm2 and utm1.intersection(utm2):
+        return True
+
+    # 2. Shared significant campaign keywords in title (at least 2 matching distinctive words)
+    common_keywords = toks1.intersection(toks2)
+    if len(common_keywords) >= 2:
+        return True
+
+    return False
+
+
 def cluster_campaigns_and_packages(
     records: List[Dict[str, Any]],
     window_days: int = 14,
 ) -> List[Dict[str, Any]]:
     """
-    Assigns campaign_id and package_id to sponsored placements.
-    Returns list of records with updated campaign_id and package_id fields.
+    Assigns campaign_id and package_id to sponsored placements based on common advertiser
+    AND explicit promotional campaign evidence. Placements without campaign evidence remain standalone.
     """
     if not records:
         return []
@@ -36,11 +98,11 @@ def cluster_campaigns_and_packages(
         key=lambda r: str(r.get("published_at") or ""),
     )
 
-    # Group by sponsor for campaigns
+    # Group by resolved sponsor (from industry_output) or fallback to sponsors_raw
     sponsor_groups: Dict[str, List[Dict[str, Any]]] = {}
     for r in sorted_recs:
-        sponsors = r.get("sponsors_raw") or []
-        sp_key = str(sponsors[0]).strip().lower() if sponsors else "unknown"
+        sp = r.get("resolved_sponsor") or (r.get("sponsors_raw")[0] if r.get("sponsors_raw") else None)
+        sp_key = str(sp).strip().lower() if sp else "unknown"
         if sp_key not in sponsor_groups:
             sponsor_groups[sp_key] = []
         sponsor_groups[sp_key].append(r)
@@ -48,72 +110,93 @@ def cluster_campaigns_and_packages(
     updated_records = []
 
     for sp_key, group in sponsor_groups.items():
-        if sp_key == "unknown":
+        if sp_key == "unknown" or len(group) < 2:
+            # Single or unknown placements remain standalone
             for r in group:
                 r["campaign_id"] = None
                 r["package_id"] = None
                 updated_records.append(r)
             continue
 
-        # Cluster into flights within window_days
-        flights: List[List[Dict[str, Any]]] = []
-        cur_flight: List[Dict[str, Any]] = []
-        flight_start: Optional[datetime] = None
+        # Group placements within window_days that share genuine campaign evidence
+        assigned_campaigns: Dict[str, str] = {} # record_id -> camp_id
+        assigned_packages: Dict[str, str] = {} # record_id -> pkg_id
 
-        for r in group:
-            pub_at = r.get("published_at")
-            if isinstance(pub_at, str):
-                try:
-                    dt = datetime.fromisoformat(pub_at.replace("Z", "+00:00"))
-                except Exception:
-                    dt = None
-            elif isinstance(pub_at, datetime):
-                dt = pub_at
+        # Cluster connected components based on pairwise campaign evidence
+        n = len(group)
+        parent = list(range(n))
+
+        def find(i: int) -> int:
+            if parent[i] == i:
+                return i
+            parent[i] = find(parent[i])
+            return parent[i]
+
+        def union(i: int, j: int):
+            root_i = find(i)
+            root_j = find(j)
+            if root_i != root_j:
+                parent[root_i] = root_j
+
+        for i in range(n):
+            for j in range(i + 1, n):
+                r1 = group[i]
+                r2 = group[j]
+                dt1 = r1.get("published_at")
+                dt2 = r2.get("published_at")
+                if isinstance(dt1, str):
+                    try: dt1 = datetime.fromisoformat(dt1.replace("Z", "+00:00"))
+                    except Exception: dt1 = None
+                if isinstance(dt2, str):
+                    try: dt2 = datetime.fromisoformat(dt2.replace("Z", "+00:00"))
+                    except Exception: dt2 = None
+
+                # Check temporal window
+                if dt1 and dt2 and abs((dt2 - dt1).days) <= window_days:
+                    if _has_campaign_evidence(r1, r2):
+                        union(i, j)
+
+        # Build clusters
+        clusters: Dict[int, List[Dict[str, Any]]] = {}
+        for i in range(n):
+            root = find(i)
+            if root not in clusters:
+                clusters[root] = []
+            clusters[root].append(group[i])
+
+        for root, cluster_recs in clusters.items():
+            if len(cluster_recs) >= 2:
+                # Genuine campaign confirmed
+                earliest_dt = cluster_recs[0].get("published_at") or "unknown"
+                camp_raw = f"{sp_key}:{earliest_dt}"
+                camp_id = f"camp_{hashlib.sha256(camp_raw.encode()).hexdigest()[:12]}"
+
+                # Detect publisher packages within this campaign
+                pub_recs: Dict[str, List[Dict[str, Any]]] = {}
+                for cr in cluster_recs:
+                    cr["campaign_id"] = camp_id
+                    pub = str(cr.get("publisher") or "unknown").lower()
+                    if pub not in pub_recs:
+                        pub_recs[pub] = []
+                    pub_recs[pub].append(cr)
+
+                for pub, p_list in pub_recs.items():
+                    if len(p_list) >= 2:
+                        pkg_raw = f"{pub}:{camp_id}"
+                        pkg_id = f"pkg_{hashlib.sha256(pkg_raw.encode()).hexdigest()[:12]}"
+                        for pr in p_list:
+                            pr["package_id"] = pkg_id
+                    else:
+                        for pr in p_list:
+                            pr["package_id"] = None
+
+                updated_records.extend(cluster_recs)
             else:
-                dt = None
-
-            if not flight_start or not dt or (dt - flight_start).days > window_days:
-                if cur_flight:
-                    flights.append(cur_flight)
-                cur_flight = [r]
-                flight_start = dt
-            else:
-                cur_flight.append(r)
-
-        if cur_flight:
-            flights.append(cur_flight)
-
-        for flight in flights:
-            earliest_dt = flight[0].get("published_at") or "unknown"
-            camp_raw = f"{sp_key}:{earliest_dt}"
-            camp_id = f"camp_{hashlib.sha256(camp_raw.encode()).hexdigest()[:12]}"
-
-            # Detect publisher packages within this flight (same publisher, multiple formats/platforms)
-            pub_subgroups: Dict[str, List[Dict[str, Any]]] = {}
-            for r in flight:
-                r["campaign_id"] = camp_id
-                pub = str(r.get("publisher") or "unknown").lower()
-                if pub not in pub_subgroups:
-                    pub_subgroups[pub] = []
-                pub_subgroups[pub].append(r)
-
-            for pub, p_recs in pub_subgroups.items():
-                platforms = set()
-                for pr in p_recs:
-                    src_p = pr.get("source_platform") or ["website"]
-                    for p in src_p:
-                        platforms.add(p.lower())
-
-                if len(platforms) > 1 or len(p_recs) > 1:
-                    pkg_raw = f"{pub}:{sp_key}:{earliest_dt}"
-                    pkg_id = f"pkg_{hashlib.sha256(pkg_raw.encode()).hexdigest()[:12]}"
-                    for pr in p_recs:
-                        pr["package_id"] = pkg_id
-                else:
-                    for pr in p_recs:
-                        pr["package_id"] = None
-
-            updated_records.extend(flight)
+                # Standalone placement without common campaign evidence
+                for cr in cluster_recs:
+                    cr["campaign_id"] = None
+                    cr["package_id"] = None
+                    updated_records.append(cr)
 
     return updated_records
 
@@ -125,12 +208,25 @@ def run_campaign_clustering(save: bool = True, lookback_days: int = 30) -> int:
     """
     bq = get_bigquery_client()
     query = f"""
-    SELECT record_id, publisher, source_platform, content_type, content_url,
-           title, published_at, sponsors_raw, campaign_id, package_id
-    FROM `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_SPONSORS_TABLE}`
-    WHERE published_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {lookback_days} DAY)
-      AND deleted_at IS NULL
-    ORDER BY published_at
+    WITH io_dedup AS (
+      SELECT
+        record_id,
+        COALESCE(
+          ARRAY_AGG(resolved_sponsor_id IGNORE NULLS ORDER BY processed_at DESC)[SAFE_OFFSET(0)],
+          ARRAY_AGG(normalized_sponsor IGNORE NULLS ORDER BY processed_at DESC)[SAFE_OFFSET(0)]
+        ) AS sponsor
+      FROM `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_INDUSTRY_OUTPUT_TABLE}`
+      GROUP BY record_id
+    )
+    SELECT s.record_id, s.publisher, s.source_platform, s.content_type, s.content_url,
+           s.title, s.published_at, s.sponsors_raw, s.campaign_id, s.package_id,
+           COALESCE(io.sponsor, (SELECT val FROM UNNEST(s.sponsors_raw) val LIMIT 1)) AS resolved_sponsor
+    FROM `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_SPONSORS_TABLE}` s
+    LEFT JOIN io_dedup io
+      ON s.record_id = io.record_id
+    WHERE s.published_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {lookback_days} DAY)
+      AND s.deleted_at IS NULL
+    ORDER BY s.published_at
     """
     rows = [dict(r) for r in bq.query(query).result()]
     if not rows:
@@ -141,7 +237,8 @@ def run_campaign_clustering(save: bool = True, lookback_days: int = 30) -> int:
     logger.info(f"Clustered {len(clustered)} records into campaign flights and publisher packages.")
 
     if save and clustered:
-        # Update BigQuery table
+        # Deduplicate by record_id to ensure BigQuery UPDATE scalar subquery safety
+        deduped = list({r["record_id"]: r for r in clustered}.values())
         update_sql = f"""
         UPDATE `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_SPONSORS_TABLE}` AS T
         SET
@@ -163,13 +260,13 @@ def run_campaign_clustering(save: bool = True, lookback_days: int = 30) -> int:
                             bigquery.ScalarQueryParameter("campaign_id", bigquery.enums.SqlTypeNames.STRING, r["campaign_id"]),
                             bigquery.ScalarQueryParameter("package_id", bigquery.enums.SqlTypeNames.STRING, r["package_id"]),
                         )
-                        for r in clustered
+                        for r in deduped
                     ],
                 )
             ]
         )
         job = bq.query(update_sql, job_config=job_config)
         job.result()
-        logger.info(f"Updated campaign/package clusters for {len(clustered)} records in BigQuery.")
+        logger.info(f"Updated campaign/package clusters for {len(deduped)} records in BigQuery.")
 
     return len(clustered)

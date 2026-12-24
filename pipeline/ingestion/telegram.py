@@ -12,6 +12,7 @@ Features:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -19,7 +20,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from pipeline import config
-from pipeline.database import get_bigquery_client, merge_sponsors
+from pipeline.database import (
+    fetch_telegram_channel_cursors,
+    get_bigquery_client,
+    merge_raw_telegram_posts,
+    merge_sponsors,
+)
 from pipeline.ingestion.sponsor_detection import detect_sponsorship, enrich_from_known_articles
 from pipeline.normalize import (
     SGT,
@@ -83,18 +89,6 @@ def format_telegram_record(
     }
 
 
-class WebTelegramMessage:
-    """Duck-type compatible message representation for public Telegram channel posts."""
-
-    def __init__(self, msg_id: int, text: str, date: datetime, views: int = 0):
-        self.id = msg_id
-        self.message = text
-        self.date = date
-        self.views = views
-        self.forwards = 0
-        self.reactions = None
-
-
 class TelegramAuthorizationError(RuntimeError):
     """Raised when Telegram MTProto client is not authenticated or session is invalid."""
     pass
@@ -125,82 +119,6 @@ class TelegramIngestionClient:
         self._client = TelegramClient(session, self.api_id, self.api_hash)
         await self._client.connect()
         return self._client
-
-    def fetch_web_channel_messages(
-        self,
-        channel_username: str,
-        min_id: int = 0,
-        limit: int = 100,
-    ) -> List[WebTelegramMessage]:
-        """Fetches live public channel messages from t.me/s web feed with backward pagination."""
-        import requests
-        from bs4 import BeautifulSoup
-
-        clean_chan = channel_username.lower().replace("@", "").strip()
-        session = requests.Session()
-        session.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
-        messages: List[WebTelegramMessage] = []
-        url = f"https://t.me/s/{clean_chan}"
-
-        while len(messages) < limit:
-            try:
-                r = session.get(url, timeout=6.0)
-                if r.status_code != 200:
-                    break
-                soup = BeautifulSoup(r.text, "html.parser")
-                msg_divs = soup.find_all("div", class_="tgme_widget_message")
-                if not msg_divs:
-                    break
-
-                oldest_id = None
-                for m in reversed(msg_divs):
-                    dp = m.get("data-post")
-                    if not dp:
-                        continue
-                    try:
-                        mid = int(dp.split("/")[-1])
-                    except Exception:
-                        continue
-
-                    if mid <= min_id:
-                        return messages[:limit]
-
-                    if oldest_id is None or mid < oldest_id:
-                        oldest_id = mid
-
-                    t_el = m.find("div", class_="tgme_widget_message_text")
-                    text = t_el.get_text() if t_el else ""
-                    time_el = m.find("time")
-                    dt = (
-                        datetime.fromisoformat(time_el.get("datetime"))
-                        if time_el and time_el.get("datetime")
-                        else datetime.now(timezone.utc)
-                    )
-                    v_el = m.find("span", class_="tgme_widget_message_views")
-                    views_str = v_el.get_text().strip().upper() if v_el else ""
-                    views = 0
-                    try:
-                        if views_str.endswith("K"):
-                            views = int(float(views_str[:-1]) * 1000)
-                        elif views_str.endswith("M"):
-                            views = int(float(views_str[:-1]) * 1000000)
-                        elif views_str:
-                            views = int(float(views_str))
-                    except Exception:
-                        views = 0
-
-                    messages.append(WebTelegramMessage(msg_id=mid, text=text, date=dt, views=views))
-                    if len(messages) >= limit:
-                        break
-
-                if not oldest_id:
-                    break
-                url = f"https://t.me/s/{clean_chan}?before={oldest_id}"
-            except Exception as e:
-                logger.warning(f"Error fetching web feed for {channel_username}: {e}")
-                break
-
-        return messages[:limit]
 
     async def fetch_channel_messages(
         self,
@@ -375,6 +293,7 @@ def ingest_telegram(
     3. Atomically merges confirmed records into BigQuery branded_content.sponsors.
     """
     raw_posts = []
+    cursors = since_msg_ids if since_msg_ids is not None else fetch_telegram_channel_cursors(overlap=15)
 
     # Attempt live Telethon fetch if credentials configured
     if config.TELEGRAM_API_ID and config.TELEGRAM_API_HASH:
@@ -388,7 +307,8 @@ def ingest_telegram(
             all_raw = []
             target_channels = [channel] if channel else list(config.CONFIGURED_TELEGRAM_CHANNELS.keys())
             for ch in target_channels:
-                min_id = (since_msg_ids or {}).get(ch, 0)
+                ch_clean = ch.lower().replace("@", "").strip()
+                min_id = cursors.get(ch_clean, 0)
                 messages = await client.fetch_channel_messages(ch, min_id=min_id, limit=100)
                 for m in messages:
                     t = getattr(m, "message", "") or ""
@@ -397,29 +317,40 @@ def ingest_telegram(
                     v = getattr(m, "views", 0) or 0
                     f = getattr(m, "forwards", 0) or 0
                     r_cnt = 0
+                    rx_breakdown = {}
                     if getattr(m, "reactions", None) and getattr(m.reactions, "results", None):
-                        r_cnt = sum(getattr(res, "count", 0) for res in m.reactions.results)
+                        for res in m.reactions.results:
+                            em = getattr(res.reaction, "emoticon", None) or "other"
+                            rx_breakdown[em] = getattr(res, "count", 0)
+                        r_cnt = sum(rx_breakdown.values())
 
                     all_raw.append({
-                        "channel": ch,
+                        "channel": ch_clean,
+                        "channel_id": getattr(m.peer_id, "channel_id", ch_clean) if hasattr(m, "peer_id") else ch_clean,
                         "message_id": m.id,
                         "text": t,
                         "published_at": m.date.isoformat() if getattr(m, "date", None) else None,
                         "views": v,
                         "forwards": f,
                         "reactions": r_cnt,
+                        "raw_data": json.dumps({"reactions_breakdown": rx_breakdown}) if rx_breakdown else None,
                     })
             await client.disconnect()
             return all_raw
 
         try:
             raw_posts = asyncio.run(_fetch_all())
+            if raw_posts and save:
+                try:
+                    merge_raw_telegram_posts(raw_posts)
+                except Exception as me:
+                    logger.warning(f"Failed to merge raw telegram posts into BigQuery: {me}")
         except Exception as e:
             logger.warning(f"Live Telethon fetch skipped or failed: {e}.")
 
     if not raw_posts:
         logger.info("Fetching raw Telegram posts from BigQuery raw_ingestion cache...")
-        bq = get_bigquery_client()
+        bq = get_bigquery_client(location="US")
         date_filter = "loaded_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 7 DAY)"
         if start_date and end_date:
             date_filter = f"published_at >= '{start_date} 00:00:00+08' AND published_at < '{end_date} 00:00:00+08'"

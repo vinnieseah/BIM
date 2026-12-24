@@ -147,67 +147,34 @@ def detect_sponsorship(
     is_sponsored = len(matched_evidences) > 0
     evidence_str = " | ".join(matched_evidences) if matched_evidences else None
 
-    # Contextual sponsor recovery for verified ad tags (e.g. Mothership [Ad] or 8days advertorial)
+    # Contextual brand domain resolution from destination links (generic, not hardcoded)
     if is_sponsored and not detected_sponsors:
-        # ScamShield check
-        if re.search(r"(?i)\bscamshield\b", combined_target):
-            detected_sponsors.append("ScamShield")
-            matched_evidences.append("Explicit ScamShield helpline / campaign reference")
-        # PUB Flood Alerts check
-        elif re.search(r"(?i)\bpub\s+flood\s+alerts\b|pub\.gov\.sg|pubfloodalerts", combined_target):
-            detected_sponsors.append("PUB, Singapore's National Water Agency")
-            matched_evidences.append("PUB Flood Alerts campaign reference")
-        # Kallang Wave Mall check
-        elif re.search(r"(?i)\bkallang\s+wave\s+mall\b", combined_target):
-            detected_sponsors.append("Kallang Wave Mall")
-            matched_evidences.append("Kallang Wave Mall advertorial campaign reference")
-        # Health Promotion Board check
-        elif re.search(r"(?i)\bhealth\s+promotion\s+board\b|\bhpb\b|healthy\s*365", combined_target):
-            detected_sponsors.append("Health Promotion Board")
-            matched_evidences.append("Health Promotion Board campaign reference")
-        # Four Star mattress check
-        elif re.search(r"(?i)\bfour\s+star\b", combined_target):
-            detected_sponsors.append("Four Star Industries")
-            matched_evidences.append("Four Star mattress campaign reference")
-        # TK TrichoKare check
-        elif re.search(r"(?i)\btrichokare\b", combined_target):
-            detected_sponsors.append("TK TrichoKare")
-            matched_evidences.append("TK TrichoKare hair care campaign reference")
-        # Schroders Wealth Management check
-        elif re.search(r"(?i)\bschroders\b", combined_target):
-            detected_sponsors.append("Schroders Wealth Management")
-            matched_evidences.append("Schroders Wealth Management campaign reference")
-        # City Square Mall check
-        elif re.search(r"(?i)\bcity\s+square\s+mall\b", combined_target):
-            detected_sponsors.append("City Square Mall")
-            matched_evidences.append("City Square Mall campaign reference")
-        # Northpoint City check
-        elif re.search(r"(?i)\bnorthpoint\s+city\b", combined_target):
-            detected_sponsors.append("Northpoint City")
-            matched_evidences.append("Northpoint City campaign reference")
-        # Eastpoint Mall check
-        elif re.search(r"(?i)\beastpoint\s+mall\b", combined_target):
-            detected_sponsors.append("Eastpoint Mall")
-            matched_evidences.append("Eastpoint Mall campaign reference")
-        # Amazon check
-        elif re.search(r"(?i)\bamazon\b", combined_target):
-            detected_sponsors.append("Amazon")
-            matched_evidences.append("Amazon campaign reference")
-        # CapitaLand Malls check
-        elif re.search(r"(?i)\bcapitaland\b", combined_target):
-            detected_sponsors.append("CapitaLand Malls")
-            matched_evidences.append("CapitaLand campaign reference")
-        # Keppel Electric check
-        elif re.search(r"(?i)\bkeppel\s+electric\b", combined_target):
-            detected_sponsors.append("Keppel Electric")
-            matched_evidences.append("Keppel Electric campaign reference")
-        # Ministry of Law check
-        elif re.search(r"(?i)\bministry\s+of\s+law\b", combined_target):
-            detected_sponsors.append("Ministry of Law")
-            matched_evidences.append("Ministry of Law branded content reference")
+        urls = extract_cta_urls(combined_target)
+        for u in urls:
+            try:
+                p = urllib.parse.urlsplit(u)
+                netloc = p.netloc.lower().replace("www.", "")
+                # Exclude news publishers, shorteners, social media
+                ignored_hosts = (
+                    "t.me", "telegram.org", "bit.ly", "tinyurl.com", "t.co",
+                    "mothership.sg", "cna.asia", "channelnewsasia.com", "straitstimes.com",
+                    "businesstimes.com.sg", "asiaone.com", "mustsharenews.com", "ricemedia.co",
+                    "vulcanpost.com", "8days.sg", "facebook.com", "instagram.com", "tiktok.com",
+                    "youtube.com", "linktr.ee", "google.com"
+                )
+                if not any(h in netloc for h in ignored_hosts):
+                    # Clean domain name to brand candidate (e.g. "scamshield.gov.sg" -> "ScamShield", "ikea.sg" -> "IKEA")
+                    domain_parts = netloc.split(".")
+                    brand_cand = domain_parts[0].capitalize()
+                    if brand_cand and len(brand_cand) > 2 and brand_cand.lower() not in GENERIC_NON_SPONSORS:
+                        detected_sponsors.append(brand_cand)
+                        matched_evidences.append(f"Destination link brand domain candidate: {netloc}")
+                        primary_disclosure_type = "destination_domain_candidate"
+                        break
+            except Exception:
+                pass
 
     evidence_str = " | ".join(matched_evidences) if matched_evidences else None
-
     return is_sponsored, detected_sponsors, evidence_str, primary_disclosure_type
 
 
@@ -228,6 +195,7 @@ def detect_commercial_disclosure(
     Returns structured dictionary:
         {
             "is_commercial": bool,
+            "sponsorship_status": str,  # 'confirmed', 'potential', or 'editorial'
             "raw_sponsors": List[str],
             "evidence": Optional[str],
             "disclosure_type": Optional[str],
@@ -235,8 +203,16 @@ def detect_commercial_disclosure(
         }
     """
     is_sp, sponsors, evidence, disc_type = detect_sponsorship(text, publisher=publisher, url=url)
+    status = "editorial"
+    if is_sp:
+        # Destination domain candidates require human review; explicit disclosures are confirmed
+        if disc_type == "destination_domain_candidate" or not sponsors:
+            status = "potential"
+        else:
+            status = "confirmed"
     return {
         "is_commercial": is_sp,
+        "sponsorship_status": status,
         "raw_sponsors": sponsors,
         "evidence": evidence,
         "disclosure_type": disc_type,
@@ -288,6 +264,8 @@ def enrich_from_known_articles(
 
             p = urllib.parse.urlsplit(resolved)
             clean_cand = f"{p.netloc.lower().replace('www.', '')}{p.path.rstrip('/')}"
+            clean_url_no_query = f"{p.scheme}://{p.netloc}{p.path}".rstrip("/")
+            clean_url_slash = f"{clean_url_no_query}/"
             if clean_cand in url_to_sponsors:
                 matched_sponsors = list(url_to_sponsors[clean_cand])
                 rec["sponsors_raw"] = matched_sponsors
@@ -304,10 +282,14 @@ def enrich_from_known_articles(
                     bq = get_bigquery_client()
                     q = f"""
                     SELECT sponsors_raw FROM `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_SPONSORS_TABLE}`
-                    WHERE content_url = @u OR native_url = @u
+                    WHERE content_url IN (@u, @u_slash, @raw_u) OR native_url IN (@u, @u_slash, @raw_u)
                     LIMIT 1
                     """
-                    job_cfg = bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter("u", "STRING", resolved)])
+                    job_cfg = bigquery.QueryJobConfig(query_parameters=[
+                        bigquery.ScalarQueryParameter("u", "STRING", clean_url_no_query),
+                        bigquery.ScalarQueryParameter("u_slash", "STRING", clean_url_slash),
+                        bigquery.ScalarQueryParameter("raw_u", "STRING", resolved),
+                    ])
                     rows = list(bq.query(q, job_config=job_cfg).result())
                     if rows and rows[0].sponsors_raw:
                         matched_sponsors = list(rows[0].sponsors_raw)

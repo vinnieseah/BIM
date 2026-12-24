@@ -324,7 +324,7 @@ class SponsorDictionary:
 
     def __init__(self):
         self.sponsors: Dict[str, Dict[str, Any]] = {}
-        self.exact_index: Dict[str, str] = {}
+        self.exact_index: Dict[str, List[str]] = {}
         self.stripped_index: Dict[str, List[str]] = {}
         self.candidate_pool: List[Tuple[str, str, str, str]] = []
 
@@ -368,8 +368,10 @@ class SponsorDictionary:
                 k1 = clean_safe_exact(n)
                 if k1:
                     if k1 not in self.exact_index:
-                        self.exact_index[k1] = sid
+                        self.exact_index[k1] = []
                         self.candidate_pool.append((k1, sid, tname, pind))
+                    if sid not in self.exact_index[k1]:
+                        self.exact_index[k1].append(sid)
 
                 k2 = strip_corp_and_country(n)
                 if k2 and len(k2) >= 3:
@@ -418,17 +420,31 @@ def classify_sponsor(
     # Tier 1: Safe Exact Match
     k_exact = clean_safe_exact(raw_clean)
     if k_exact in dictionary.exact_index:
-        sid = dictionary.exact_index[k_exact]
-        sp = dictionary.sponsors[sid]
-        return {
-            "resolved_sponsor_id": sid,
-            "normalized_sponsor": sp["true_name"],
-            "final_industry": sp["primary_industry"],
-            "confidence_score": 1.0,
-            "review_flag": "No Review",
-            "method": "Tier 1: Safe Exact Match",
-            "grounding_evidence": f"Exact dictionary match on key '{k_exact}'",
-        }
+        sids = dictionary.exact_index[k_exact]
+        if len(sids) == 1:
+            sid = sids[0]
+            sp = dictionary.sponsors[sid]
+            return {
+                "resolved_sponsor_id": sid,
+                "normalized_sponsor": sp["true_name"],
+                "final_industry": sp["primary_industry"],
+                "confidence_score": 1.0,
+                "review_flag": "No Review",
+                "method": "Tier 1: Safe Exact Match",
+                "grounding_evidence": f"Exact dictionary match on key '{k_exact}'",
+            }
+        else:
+            # Ambiguous exact alias: route to Resolve
+            sponsor_names = [dictionary.sponsors[s]["true_name"] for s in sids if s in dictionary.sponsors]
+            return {
+                "resolved_sponsor_id": None,
+                "normalized_sponsor": raw_clean,
+                "final_industry": dictionary.sponsors[sids[0]]["primary_industry"] if sids[0] in dictionary.sponsors else None,
+                "confidence_score": 0.60,
+                "review_flag": "Resolve",
+                "method": "Tier 1: Ambiguous Exact Alias",
+                "grounding_evidence": f"Exact alias '{k_exact}' is ambiguous between multiple sponsors: {', '.join(sponsor_names)}",
+            }
 
     # Tier 2: Candidate Stripped Single Match
     k_strip = strip_corp_and_country(raw_clean)
@@ -471,13 +487,27 @@ def classify_sponsor(
                         "retrieval_score": score,
                     })
 
+            # Check for ambiguity between top candidates
+            is_ambiguous = False
+            if len(candidates) >= 2:
+                top_score = candidates[0]["retrieval_score"]
+                second_score = candidates[1]["retrieval_score"]
+                # If top two candidates are within 4% score and have different sponsor IDs
+                if (top_score - second_score) <= 4.0 and candidates[0]["sponsor_id"] != candidates[1]["sponsor_id"]:
+                    is_ambiguous = True
+                    logger.info(
+                        f"Fuzzy match ambiguity detected for '{raw_clean}': "
+                        f"{candidates[0]['true_name']} ({top_score:.1f}%) vs "
+                        f"{candidates[1]['true_name']} ({second_score:.1f}%)"
+                    )
+
             verified = verify_candidate_match(
                 raw_sponsor=raw_clean,
                 candidates=candidates,
                 context_text=content_text,
                 title=title,
             )
-            if verified and verified.get("sponsor_id"):
+            if verified and verified.get("sponsor_id") and not is_ambiguous:
                 conf = float(verified.get("confidence") or 0.90)
                 return {
                     "resolved_sponsor_id": verified["sponsor_id"],
@@ -487,6 +517,17 @@ def classify_sponsor(
                     "review_flag": "No Review" if conf >= 0.85 else "Resolve",
                     "method": "Tier 3: RapidFuzz Candidate Match",
                     "grounding_evidence": f"Fuzz score verified '{raw_clean}' -> '{verified['true_name']}': {verified.get('reasoning')}",
+                }
+            elif is_ambiguous:
+                # Ambiguous fuzzy candidates: route to Resolve review queue
+                return {
+                    "resolved_sponsor_id": None,
+                    "normalized_sponsor": raw_clean,
+                    "final_industry": candidates[0]["primary_industry"],
+                    "confidence_score": 0.65,
+                    "review_flag": "Resolve",
+                    "method": "Tier 3: Ambiguous Fuzzy Candidates",
+                    "grounding_evidence": f"Ambiguous between '{candidates[0]['true_name']}' ({candidates[0]['retrieval_score']:.1f}%) and '{candidates[1]['true_name']}' ({candidates[1]['retrieval_score']:.1f}%)",
                 }
 
     # Tier 4: Gemini 2.5 Flash Fallback

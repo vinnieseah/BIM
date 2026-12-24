@@ -1,19 +1,19 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>BIM</title>
   <meta name="description" content="Human-in-the-loop sponsor and industry review dashboard connected directly to BigQuery datasets.">
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2.31.0">
-  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png?v=2.31.0">
-  <link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png?v=2.31.0">
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=2.31.0">
-  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v=2.31.0">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=3.0.0">
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png?v=3.0.0">
+  <link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png?v=3.0.0">
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=3.0.0">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v=3.0.0">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css?v=2.31.0">
+  <link rel="stylesheet" href="/static/style.css?v=3.2.3">
   <!-- Chart.js CDN -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <!-- Lucide Icons -->
@@ -21,30 +21,28 @@
 </head>
 <body class="review-page-body">
 
-  <!-- 1. TOP BLACK HEADER -->
-  <header class="top-header">
-    <div class="header-inner header-flex">
-      <div>
-        <div class="header-title-row">
-          <span class="brand-bim">BIM</span>
-          <h1 class="header-title">Human-in-the-loop</h1>
-        </div>
-        <p class="header-subtitle">Sponsor and industry review</p>
-      </div>
-      <nav class="header-nav">
-        <a href="/" class="nav-link">Dashboard</a>
-        <span class="nav-divider">|</span>
-        <a href="/review" class="nav-link nav-review active">
-          Review <span class="review-badge" id="nav-review-badge">0</span>
-        </a>
-        <span class="nav-divider">|</span>
-        <a href="/pipeline-monitor" class="nav-link">Pipeline Monitor</a>
-      </nav>
-    </div>
+  <!-- TOP APPLE NAVIGATION HEADER -->
+  <header class="top">
+    <div class="brand"><b>BIM</b> / asiaone</div>
+    <nav class="navigation" aria-label="Main navigation">
+      <a href="/" class="nav-btn" aria-selected="false">Dashboard</a>
+      <a href="/review" class="nav-btn" aria-selected="true">Review · <span id="nav-review-badge">0</span></a>
+      <a href="/pipeline-monitor" class="nav-btn" aria-selected="false">Pipeline Monitor</a>
+    </nav>
   </header>
 
   <!-- TAB SWITCHER: HUMAN REVIEW vs CORE DICTIONARY -->
-  <div class="dashboard-container" style="padding-top: 16px; padding-bottom: 0;">
+  <div class="dashboard-container" style="padding-top: 20px; padding-bottom: 0;">
+    <div class="between" style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 14px; flex-wrap:wrap; gap:10px;">
+      <div>
+        <h1 style="font-size: 22px; font-weight: 700; color: #1d1d1f; margin: 0 0 3px 0; letter-spacing:-0.02em;">Human-in-the-loop Review</h1>
+        <div style="font-size: 13px; color: #66666c;">Sponsor and industry resolution queue</div>
+      </div>
+      <div class="live-status-pill">
+        <span class="live-dot"></span>
+        <span class="muted" style="font-weight: 550;">Live BigQuery Data</span>
+      </div>
+    </div>
     <div class="review-nav-tabs" role="tablist">
       <button type="button" id="tab-btn-review" class="review-tab-btn active" data-tab="human-review">
         <i data-lucide="check-square" style="width: 16px; height: 16px;"></i> Human Review
@@ -99,12 +97,8 @@
     </div>
   </section>
 
-  <!-- 3. VISUAL BANNER -->
-  <section class="banner-section">
-    <div class="banner-container">
-      <img src="/static/divider.jpg" alt="Singapore Street BIM Divider" class="banner-img">
-    </div>
-  </section>
+
+
 
   <!-- 4. CHARTS SECTION (ONE ROW, TWO CHARTS) -->
   <main class="dashboard-container review-container">
@@ -614,8 +608,23 @@
     </div>
   </div>
 
-  <script src="/static/dropdown.js?v=2.31.0"></script>
-  <script src="/static/review.js?v=2.31.0"></script>
-  <script src="/static/dictionary.js?v=2.31.0"></script>
+  <!-- Clean Analyst Footer -->
+  <footer class="app-footer" style="margin-top: 48px; border-top: 1px solid var(--border-light); padding: 20px 0; background: #FFFFFF; font-size: 12px; color: var(--text-muted);">
+    <div class="header-inner" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+      <span>BIM &copy; 2026 Singapore News Sponsored Content Monitoring</span>
+      <div style="display: flex; align-items: center; gap: 16px;">
+        <a href="/review?tab=dictionary" style="color: var(--text-muted); text-decoration: none;">Dictionary</a>
+        <span>&bull;</span>
+        <a href="/pipeline-monitor" style="color: var(--text-muted); text-decoration: none;">Pipeline Monitor</a>
+        <span>&bull;</span>
+        <span id="footer-version" style="color: var(--text-light);">v3.0.0</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/static/dropdown.js?v=3.0.0"></script>
+  <script src="/static/review.js?v=3.0.0"></script>
+  <script src="/static/dictionary.js?v=3.0.0"></script>
 </body>
 </html>
+

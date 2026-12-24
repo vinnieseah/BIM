@@ -122,3 +122,53 @@ def test_canonical_publisher_normalization():
     assert normalize_publisher("cna_news") == "CNA"
     assert normalize_publisher("unknown_third_party_blog") is None
 
+
+def test_campaign_and_package_clustering():
+    from pipeline.classifier.campaigns import cluster_campaigns_and_packages
+    recs = [
+        # DBS campaign flight: 2 placements sharing title keywords "millionaire" and "lucky draw"
+        {
+            "record_id": "rec_1",
+            "publisher": "Mothership",
+            "source_platform": ["website"],
+            "title": "Stand to win DBS Millionaire Lucky Draw this December",
+            "published_at": "2026-12-15T10:00:00Z",
+            "sponsors_raw": ["DBS Bank"],
+            "content_url": "https://mothership.sg/dbs-millionaire",
+        },
+        {
+            "record_id": "rec_2",
+            "publisher": "Mothership",
+            "source_platform": ["telegram"],
+            "title": "[Ad] DBS Millionaire Lucky Draw gives away $100,000",
+            "published_at": "2026-12-16T12:00:00Z",
+            "sponsors_raw": ["DBS Bank"],
+            "content_url": "https://t.me/mothershipsg/500",
+        },
+        # Unrelated standalone DBS placement with different topic
+        {
+            "record_id": "rec_3",
+            "publisher": "AsiaOne",
+            "source_platform": ["website"],
+            "title": "DBS digital transformation expands in regional markets",
+            "published_at": "2026-12-20T14:00:00Z",
+            "sponsors_raw": ["DBS Bank"],
+            "content_url": "https://asiaone.com/dbs-digital",
+        },
+    ]
+
+    clustered = cluster_campaigns_and_packages(recs)
+    r1 = next(r for r in clustered if r["record_id"] == "rec_1")
+    r2 = next(r for r in clustered if r["record_id"] == "rec_2")
+    r3 = next(r for r in clustered if r["record_id"] == "rec_3")
+
+    # rec_1 and rec_2 share campaign evidence and publisher Mothership
+    assert r1["campaign_id"] is not None
+    assert r1["campaign_id"] == r2["campaign_id"]
+    assert r1["package_id"] is not None
+    assert r1["package_id"] == r2["package_id"]
+
+    # rec_3 has no common campaign evidence -> standalone
+    assert r3["campaign_id"] is None
+    assert r3["package_id"] is None
+

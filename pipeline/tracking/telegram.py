@@ -5,7 +5,7 @@ Tracks engagement metrics (views, forwards, reactions) for sponsored Telegram po
 at discrete standard checkpoints (1h, 3h, 8h, 24h, 48h) following publication.
 
 Operates completely independently of classification and review status.
-Saves observations to BigQuery `branded_content.sponsored_post_metrics`.
+Saves observations to BigQuery `raw_ingestion.telegram_metrics`.
 """
 from __future__ import annotations
 
@@ -29,6 +29,17 @@ CHECKPOINTS: Dict[str, timedelta] = {
     "48h": timedelta(hours=48),
 }
 
+# Strictly defined non-overlapping tolerance windows with max 15-minute grace period.
+# Never capture a checkpoint prematurely (start = target).
+CHECKPOINT_WINDOWS: Dict[str, Tuple[timedelta, timedelta]] = {
+    "1h": (timedelta(hours=1), timedelta(hours=1, minutes=15)),       # [3,600s, 4,500s]
+    "3h": (timedelta(hours=3), timedelta(hours=3, minutes=15)),       # [10,800s, 11,700s]
+    "8h": (timedelta(hours=8), timedelta(hours=8, minutes=15)),       # [28,800s, 29,700s]
+    "24h": (timedelta(hours=24), timedelta(hours=24, minutes=15)),    # [86,400s, 87,300s]
+    "48h": (timedelta(hours=48), timedelta(hours=48, minutes=15)),    # [172,800s, 173,700s]
+}
+MAX_TRACKING_AGE = timedelta(hours=48, minutes=15)
+
 
 def calculate_checkpoint_status(
     published_at: datetime,
@@ -37,24 +48,22 @@ def calculate_checkpoint_status(
     tolerance_minutes: int = 45,
 ) -> Tuple[str, datetime]:
     """
-    Computes whether a checkpoint is 'due', 'captured', 'pending', or 'expired'.
+    Computes whether a checkpoint is 'due', 'captured', 'pending', or 'missed'.
     Returns (status, target_time).
     """
     ref_time = as_of or datetime.now(timezone.utc)
     delta = CHECKPOINTS[checkpoint]
     target_time = published_at + delta
 
-    diff = ref_time - target_time
-    tolerance = timedelta(minutes=tolerance_minutes)
+    post_age = ref_time - published_at
+    win_start, win_end = CHECKPOINT_WINDOWS[checkpoint]
 
-    if diff < -tolerance:
+    if post_age < win_start:
         return "pending", target_time
-    elif abs(diff) <= tolerance:
+    elif win_start <= post_age <= win_end:
         return "due", target_time
-    elif diff > tolerance:
-        return "captured", target_time
     else:
-        return "pending", target_time
+        return "missed", target_time
 
 
 def build_metric_observation(
@@ -64,26 +73,60 @@ def build_metric_observation(
     post_url: str,
     published_at: datetime,
     checkpoint: str,
-    views: int,
-    forwards: int,
-    reactions: int,
+    views: Optional[int],
+    forwards: Optional[int],
+    reactions: Optional[int],
+    comments: Optional[int] = None,
     captured_at: Optional[datetime] = None,
     status: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Constructs a single checkpoint observation record conforming to BigQuery sponsored_post_metrics schema."""
+    """Constructs a single checkpoint observation record conforming to BigQuery raw_ingestion.telegram_metrics schema."""
     cap_time = captured_at or datetime.now(timezone.utc)
     obs_id = str(uuid.uuid4())
 
     calc_status, target_dt = calculate_checkpoint_status(published_at, checkpoint, as_of=cap_time)
-    hours_elapsed = max(0.1, (cap_time - published_at).total_seconds() / 3600.0)
-    velocity = round(views / hours_elapsed, 2) if views else 0.0
+    if status:
+        final_status = status
+    elif calc_status == "due":
+        final_status = "captured"
+    else:
+        final_status = calc_status
+    post_age_secs = int(max(0, (cap_time - published_at).total_seconds()))
+    hours_elapsed = max(0.1, post_age_secs / 3600.0)
+    velocity = round(views / hours_elapsed, 2) if (views is not None and final_status == "captured") else None
+
+    # Never store engagement metrics for missed or non-captured checkpoints
+    obs_views = views if final_status == "captured" else None
+    obs_forwards = forwards if final_status == "captured" else None
+    obs_reactions = reactions if final_status == "captured" else None
+    obs_comments = comments if final_status == "captured" else None
+
+    # Parse channel and message_id
+    channel = "unknown"
+    message_id = 0
+    if ":" in native_post_id:
+        p = native_post_id.split(":")
+        channel = p[0]
+        try:
+            message_id = int(p[1])
+        except Exception:
+            pass
+    elif "_" in record_id:
+        p = record_id.split("_")
+        channel = p[-2] if len(p) >= 2 else "unknown"
+        try:
+            message_id = int(p[-1])
+        except Exception:
+            pass
 
     return {
+        "record_id": f"metrics_{channel}_{message_id}_{checkpoint}",
         "observation_id": obs_id,
         "metric_id": f"{record_id}_{checkpoint}",
         "post_id": record_id,
-        "record_id": record_id,
         "native_post_id": native_post_id,
+        "channel": channel,
+        "message_id": message_id,
         "publisher": publisher,
         "platform": "telegram",
         "post_url": post_url,
@@ -91,11 +134,13 @@ def build_metric_observation(
         "checkpoint": checkpoint,
         "target_time": target_dt.astimezone(timezone.utc).isoformat(),
         "captured_at": cap_time.astimezone(timezone.utc).isoformat(),
-        "views": views,
-        "forwards": forwards,
-        "reactions": reactions,
-        "status": status or calc_status,
-        "checkpoint_status": status or calc_status,
+        "post_age_seconds": post_age_secs,
+        "views": obs_views,
+        "forwards": obs_forwards,
+        "reactions": obs_reactions,
+        "comments": obs_comments,
+        "status": final_status,
+        "checkpoint_status": final_status,
         "view_velocity_per_hour": velocity,
     }
 
@@ -104,7 +149,11 @@ def track_metrics_for_posts(
     sponsored_posts: List[Dict[str, Any]],
     as_of: Optional[datetime] = None,
 ) -> List[Dict[str, Any]]:
-    """Generates observation records across all checkpoints for a list of sponsored Telegram posts."""
+    """
+    Generates observation records strictly for valid due checkpoints of sponsored Telegram posts.
+    Never assigns one current observation to multiple elapsed checkpoints.
+    Ceases scheduled tracking after 48 hours (post age > 52 hours).
+    """
     ref_time = as_of or datetime.now(timezone.utc)
     observations: List[Dict[str, Any]] = []
 
@@ -117,25 +166,40 @@ def track_metrics_for_posts(
         else:
             dt = datetime.now(timezone.utc)
 
+        post_age = ref_time - dt
+        if post_age > MAX_TRACKING_AGE:
+            logger.debug(f"Post {post.get('record_id')} age {post_age} > 52h; skipping metrics capture.")
+            continue
+
         m = post.get("metrics") or {}
-        views = int(m.get("views") or post.get("views") or 0)
-        forwards = int(m.get("forwards") or post.get("forwards") or 0)
-        reactions = int(m.get("reactions") or post.get("reactions") or 0)
+        raw_views = post.get("views") if post.get("views") is not None else m.get("views")
+        raw_forwards = post.get("forwards") if post.get("forwards") is not None else m.get("forwards")
+        raw_reactions = post.get("reactions") if post.get("reactions") is not None else m.get("reactions")
+        raw_comments = post.get("comments") if post.get("comments") is not None else m.get("comments")
+
+        views = int(raw_views) if raw_views is not None else None
+        forwards = int(raw_forwards) if raw_forwards is not None else None
+        reactions = int(raw_reactions) if raw_reactions is not None else None
+        comments = int(raw_comments) if raw_comments is not None else None
 
         for cp in ["1h", "3h", "8h", "24h", "48h"]:
-            obs = build_metric_observation(
-                record_id=post["record_id"],
-                native_post_id=post.get("native_post_id") or post.get("source_post_id") or "",
-                publisher=post.get("publisher", "Unknown"),
-                post_url=post.get("content_url") or post.get("native_url") or post.get("post_url") or "",
-                published_at=dt,
-                checkpoint=cp,
-                views=views,
-                forwards=forwards,
-                reactions=reactions,
-                captured_at=ref_time,
-            )
-            observations.append(obs)
+            win_start, win_end = CHECKPOINT_WINDOWS[cp]
+            if win_start <= post_age <= win_end:
+                obs = build_metric_observation(
+                    record_id=post["record_id"],
+                    native_post_id=post.get("native_post_id") or post.get("source_post_id") or "",
+                    publisher=post.get("publisher", "Unknown"),
+                    post_url=post.get("content_url") or post.get("native_url") or post.get("post_url") or "",
+                    published_at=dt,
+                    checkpoint=cp,
+                    views=views,
+                    forwards=forwards,
+                    reactions=reactions,
+                    comments=comments,
+                    captured_at=ref_time,
+                    status="captured",
+                )
+                observations.append(obs)
 
     return observations
 

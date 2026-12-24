@@ -16,6 +16,7 @@ __pycache__/
 *.session-journal
 *.session.lock
 bim_telegram_session*
+.telegram_auth_state.json
 service_account*.json
 client_secret*.json
 credentials.json

@@ -583,7 +583,7 @@
     const bodyEl = byId("insp-body");
     if (!bodyEl) return;
 
-    let displayTitle = stage.stage;
+    let displayTitle = stage.stage || stage.label || stage.name || "Pipeline Stage";
     let displayScope = stage.data_scope === "live_snapshot" ? "Live State" : formatExecLabel(run && run.execution_type);
     let badgeHtml = C.statusInline(stage.status);
     let summaryText = stage.detail || stage.summary || "";
@@ -593,7 +593,51 @@
     let kvSecondary = [];
     let quickButtons = "";
 
-    if (isLiveQueueNode) {
+    if (stage.stage_id === "website_ingestion") {
+      displayTitle = stage.label || "Website Ingestion (9 Apify tasks)";
+      summaryText = stage.summary || "9 active Apify tasks collecting sponsored website articles.";
+      kvPrimary = [
+        ["Active Apify Tasks", m.tasks ?? 9],
+        ["Publishers Monitored", m.publishers ?? 9],
+      ];
+      kvSecondary = [
+        ["Schedule", "Daily / Continuous"],
+        ["Pipeline Target", "branded_content.sponsors"],
+      ];
+    } else if (stage.stage_id === "telegram_discovery") {
+      displayTitle = stage.label || "Hourly Telegram Discovery (MTProto)";
+      summaryText = stage.summary || "Authenticated MTProto session collecting all raw messages.";
+      kvPrimary = [
+        ["Collected Messages", fmtCount(m.total_posts || 0)],
+        ["Monitored Channels", m.channels ?? 9],
+      ];
+      kvSecondary = [
+        ["Protocol", "MTProto (Pyrogram Session)"],
+        ["Cadence", "Hourly with backfill overlap"],
+      ];
+    } else if (stage.stage_id === "telegram_metrics") {
+      displayTitle = stage.label || "Telegram Checkpoint Tracking (every 10 minutes)";
+      summaryText = stage.summary || "Capturing engagement metrics at 1h, 3h, 8h, 24h, 48h.";
+      kvPrimary = [
+        ["Metric Checkpoints", fmtCount(m.total_checkpoints || 0)],
+        ["Target Checkpoints", "1h, 3h, 8h, 24h, 48h"],
+      ];
+      kvSecondary = [
+        ["Polling Cadence", "Every 10 minutes"],
+        ["Tolerance Window", "Max 15-minute grace period"],
+      ];
+    } else if (stage.stage_id === "bigquery_updates") {
+      displayTitle = stage.label || "BigQuery Updates";
+      summaryText = stage.summary || "Physical BigQuery tables and serving views updated.";
+      kvPrimary = [
+        ["Pending Review", m.pending_review ?? 0],
+        ["Status", "Physical Tables Synced"],
+      ];
+      kvSecondary = [
+        ["Dataset", "branded_content & raw_ingestion"],
+        ["Region", "asia-southeast1 & US"],
+      ];
+    } else if (isLiveQueueNode) {
       const pendingCount = m.live_pending_count ?? ov.pending_review_count ?? 0;
       const hasBacklogWarn = Boolean(m.live_backlog_warning);
       displayTitle = "Review Queue";
@@ -749,6 +793,15 @@
           kvSecondary.push(["Quality Benchmark", `${Math.round(Number(qual.benchmark_accuracy) * 100)}%`]);
         }
         if (stage.duration_s) kvSecondary.push(["Duration", C.formatDuration(stage.duration_s)]);
+      } else if (m.classified_items !== undefined) {
+        kvPrimary = [
+          ["Classified Items", fmtCount(m.classified_items)],
+          ["Classification Engine", "Gemini + Rules"],
+        ];
+        kvSecondary = [
+          ["Dictionary Matching", "Exact & Normalized Match"],
+          ["Campaign Grouping", "Active"],
+        ];
       } else {
         summaryText = stage.status === "SKIPPED"
           ? "Classifier did not run for this execution."

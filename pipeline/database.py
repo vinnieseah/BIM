@@ -23,9 +23,11 @@ logger = logging.getLogger("bim.database")
 _CLIENT: Optional[bigquery.Client] = None
 
 
-def get_bigquery_client(project: Optional[str] = None) -> bigquery.Client:
-    """Returns singleton BigQuery client."""
+def get_bigquery_client(project: Optional[str] = None, location: Optional[str] = None) -> bigquery.Client:
+    """Returns BigQuery client."""
     global _CLIENT
+    if location:
+        return bigquery.Client(project=project or config.GCP_PROJECT, location=location)
     if _CLIENT is None:
         _CLIENT = bigquery.Client(project=project or config.GCP_PROJECT)
     return _CLIENT
@@ -209,7 +211,7 @@ def merge_industry_output(
       FROM UNNEST(@outputs)
     ) AS S
     ON T.output_id = S.output_id OR (T.record_id = S.record_id AND T.normalized_sponsor = S.normalized_sponsor)
-    WHEN MATCHED THEN
+    WHEN MATCHED AND NOT (T.review_flag = 'Verified' OR T.method LIKE '%Manual%' OR T.method LIKE '%HITL%') THEN
       UPDATE SET
         resolved_sponsor_id = S.resolved_sponsor_id,
         final_industry = S.final_industry,
@@ -267,46 +269,88 @@ def merge_metrics(
     observations: List[Dict[str, Any]],
     client: Optional[bigquery.Client] = None,
 ) -> int:
-    """Merges Telegram metrics observations into branded_content.sponsored_post_metrics."""
+    """Merges Telegram metrics observations into raw_ingestion.telegram_metrics."""
     if not observations:
         return 0
 
-    bq = client or get_bigquery_client()
-    target_table = f"`{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_METRICS_TABLE}`"
+    bq = client or get_bigquery_client(location="US")
+    target_table = f"`{config.GCP_PROJECT}.{config.BQ_RAW_DATASET}.telegram_metrics`"
+
+    formatted_obs = []
+    for obs in observations:
+        ch = obs.get("channel")
+        mid = obs.get("message_id")
+        nid = str(obs.get("native_post_id") or obs.get("post_id") or "")
+        if not ch or mid is None:
+            if ":" in nid:
+                parts = nid.split(":")
+                ch = ch or parts[0]
+                try:
+                    mid = mid if mid is not None else int(parts[1])
+                except Exception:
+                    pass
+            elif "_" in nid:
+                parts = nid.split("_")
+                ch = ch or parts[-2]
+                try:
+                    mid = mid if mid is not None else int(parts[-1])
+                except Exception:
+                    pass
+        ch = ch or "unknown"
+        mid = int(mid) if mid is not None else 0
+        rec_id = obs.get("record_id") or f"metrics_{ch}_{mid}_{obs.get('checkpoint', '1h')}"
+
+        formatted_obs.append({
+            "record_id": rec_id,
+            "native_post_id": str(obs.get("native_post_id") or f"{ch}:{mid}"),
+            "channel": str(ch),
+            "message_id": mid,
+            "checkpoint": str(obs.get("checkpoint") or obs.get("checkpoint_interval") or "1h"),
+            "captured_at": str(obs.get("captured_at") or datetime.now(timezone.utc).isoformat()),
+            "post_age_seconds": obs.get("post_age_seconds"),
+            "views": obs.get("views"),
+            "forwards": obs.get("forwards"),
+            "reactions": obs.get("reactions"),
+            "comments": obs.get("comments"),
+            "status": str(obs.get("status") or obs.get("checkpoint_status") or "captured"),
+        })
 
     merge_sql = f"""
     MERGE INTO {target_table} AS T
     USING (
       SELECT
-        observation_id,
-        post_id,
-        platform,
-        checkpoint_interval,
+        record_id,
+        native_post_id,
+        channel,
+        message_id,
+        checkpoint,
         TIMESTAMP(captured_at) AS captured_at,
+        post_age_seconds,
         views,
         forwards,
         reactions,
-        status,
-        ROUND(view_velocity_per_hour, 2) AS view_velocity_per_hour
+        comments,
+        status
       FROM UNNEST(@observations)
     ) AS S
-    ON T.post_id = S.post_id AND T.checkpoint_interval = S.checkpoint_interval
+    ON T.channel = S.channel AND T.message_id = S.message_id AND T.checkpoint = S.checkpoint
     WHEN MATCHED THEN
       UPDATE SET
         views = S.views,
         forwards = S.forwards,
         reactions = S.reactions,
+        comments = S.comments,
         status = S.status,
         captured_at = S.captured_at,
-        view_velocity_per_hour = S.view_velocity_per_hour
+        post_age_seconds = S.post_age_seconds
     WHEN NOT MATCHED THEN
       INSERT (
-        observation_id, post_id, platform, checkpoint_interval,
-        captured_at, views, forwards, reactions, status, view_velocity_per_hour
+        record_id, native_post_id, channel, message_id, checkpoint,
+        captured_at, post_age_seconds, views, forwards, reactions, comments, status
       )
       VALUES (
-        S.observation_id, S.post_id, S.platform, S.checkpoint_interval,
-        S.captured_at, S.views, S.forwards, S.reactions, S.status, S.view_velocity_per_hour
+        S.record_id, S.native_post_id, S.channel, S.message_id, S.checkpoint,
+        S.captured_at, S.post_age_seconds, S.views, S.forwards, S.reactions, S.comments, S.status
       )
     """
 
@@ -318,18 +362,20 @@ def merge_metrics(
                 [
                     bigquery.StructQueryParameter(
                         None,
-                        bigquery.ScalarQueryParameter("observation_id", bigquery.enums.SqlTypeNames.STRING, str(obs.get("observation_id"))),
-                        bigquery.ScalarQueryParameter("post_id", bigquery.enums.SqlTypeNames.STRING, str(obs.get("post_id"))),
-                        bigquery.ScalarQueryParameter("platform", bigquery.enums.SqlTypeNames.STRING, obs.get("platform", "telegram")),
-                        bigquery.ScalarQueryParameter("checkpoint_interval", bigquery.enums.SqlTypeNames.STRING, obs.get("checkpoint_interval")),
-                        bigquery.ScalarQueryParameter("captured_at", bigquery.enums.SqlTypeNames.STRING, str(obs.get("captured_at"))),
-                        bigquery.ScalarQueryParameter("views", bigquery.enums.SqlTypeNames.INT64, obs.get("views")),
-                        bigquery.ScalarQueryParameter("forwards", bigquery.enums.SqlTypeNames.INT64, obs.get("forwards")),
-                        bigquery.ScalarQueryParameter("reactions", bigquery.enums.SqlTypeNames.INT64, obs.get("reactions")),
-                        bigquery.ScalarQueryParameter("status", bigquery.enums.SqlTypeNames.STRING, obs.get("status")),
-                        bigquery.ScalarQueryParameter("view_velocity_per_hour", bigquery.enums.SqlTypeNames.FLOAT64, obs.get("view_velocity_per_hour")),
+                        bigquery.ScalarQueryParameter("record_id", bigquery.enums.SqlTypeNames.STRING, str(o["record_id"])),
+                        bigquery.ScalarQueryParameter("native_post_id", bigquery.enums.SqlTypeNames.STRING, str(o["native_post_id"])),
+                        bigquery.ScalarQueryParameter("channel", bigquery.enums.SqlTypeNames.STRING, str(o["channel"])),
+                        bigquery.ScalarQueryParameter("message_id", bigquery.enums.SqlTypeNames.INT64, int(o["message_id"])),
+                        bigquery.ScalarQueryParameter("checkpoint", bigquery.enums.SqlTypeNames.STRING, str(o["checkpoint"])),
+                        bigquery.ScalarQueryParameter("captured_at", bigquery.enums.SqlTypeNames.STRING, str(o["captured_at"])),
+                        bigquery.ScalarQueryParameter("post_age_seconds", bigquery.enums.SqlTypeNames.INT64, o["post_age_seconds"]),
+                        bigquery.ScalarQueryParameter("views", bigquery.enums.SqlTypeNames.INT64, o["views"]),
+                        bigquery.ScalarQueryParameter("forwards", bigquery.enums.SqlTypeNames.INT64, o["forwards"]),
+                        bigquery.ScalarQueryParameter("reactions", bigquery.enums.SqlTypeNames.INT64, o["reactions"]),
+                        bigquery.ScalarQueryParameter("comments", bigquery.enums.SqlTypeNames.INT64, o["comments"]),
+                        bigquery.ScalarQueryParameter("status", bigquery.enums.SqlTypeNames.STRING, str(o["status"])),
                     )
-                    for obs in observations
+                    for o in formatted_obs
                 ],
             )
         ]
@@ -347,7 +393,7 @@ def fetch_pending_classifications(
     limit: int = 100,
 ) -> List[Dict[str, Any]]:
     """Retrieves sponsored content records lacking active industry classification."""
-    bq = client or get_bigquery_client()
+    bq = client or get_bigquery_client(location="asia-southeast1")
     query = f"""
     SELECT s.record_id, s.publisher, s.source_platform, s.title, s.content_text,
            s.content_url, s.sponsors_raw, s.published_at, s.sponsorship_evidence
@@ -366,13 +412,207 @@ def fetch_due_metrics_posts(
     client: Optional[bigquery.Client] = None,
     as_of: Optional[datetime] = None,
 ) -> List[Dict[str, Any]]:
-    """Retrieves Telegram sponsored posts that have pending/due checkpoints."""
-    bq = client or get_bigquery_client()
-    query = f"""
-    SELECT s.record_id, s.publisher, s.native_post_id, s.native_url, s.content_url, s.published_at
-    FROM `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_SPONSORS_TABLE}` s
-    WHERE 'telegram' IN UNNEST(s.source_platform)
-      AND s.published_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 72 HOUR)
-      AND s.deleted_at IS NULL
+    """Retrieves Telegram sponsored and potentially sponsored posts (including unresolved) that have pending/due checkpoints."""
+    bq_asia = client or get_bigquery_client(location="asia-southeast1")
+    bq_us = get_bigquery_client(location="US")
+    posts_by_id: Dict[str, Dict[str, Any]] = {}
+
+    # 1. Confirmed and unresolved sponsored posts in branded_content.sponsors
+    try:
+        query = f"""
+        SELECT s.record_id, s.publisher, s.native_post_id, s.native_url, s.content_url, s.published_at
+        FROM `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_SPONSORS_TABLE}` s
+        WHERE 'telegram' IN UNNEST(s.source_platform)
+          AND s.published_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 49 HOUR)
+          AND s.deleted_at IS NULL
+        """
+        for r in bq_asia.query(query).result():
+            p = dict(r)
+            key = str(p.get("native_post_id") or p.get("record_id") or "")
+            if key:
+                posts_by_id[key] = p
+    except Exception as e:
+        logger.warning(f"Could not query branded_content.sponsors for due metrics: {e}")
+
+    # 2. Potentially sponsored and newly ingested posts from raw_ingestion.telegram_posts
+    try:
+        raw_q = f"""
+        SELECT post_id, channel, message_id, publisher, post_url, published_at, views, forwards, reactions_count
+        FROM `{config.GCP_PROJECT}.{config.BQ_RAW_DATASET}.{config.BQ_TELEGRAM_POSTS_TABLE}`
+        WHERE published_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 49 HOUR)
+          AND is_sponsored = TRUE
+        """
+        for r in bq_us.query(raw_q).result():
+            nid = f"{r.channel}:{r.message_id}"
+            pid = str(r.post_id)
+            matched = posts_by_id.get(nid) or posts_by_id.get(pid)
+            if matched:
+                matched["views"] = r.views
+                matched["forwards"] = r.forwards
+                matched["reactions"] = r.reactions_count
+            else:
+                posts_by_id[nid] = {
+                    "record_id": pid,
+                    "publisher": r.publisher,
+                    "native_post_id": nid,
+                    "native_url": r.post_url,
+                    "content_url": r.post_url,
+                    "published_at": r.published_at,
+                    "views": r.views,
+                    "forwards": r.forwards,
+                    "reactions": r.reactions_count,
+                }
+    except Exception as e:
+        logger.warning(f"Could not enrich metrics from raw_ingestion.telegram_posts: {e}")
+
+    return list(posts_by_id.values())
+
+
+def merge_raw_telegram_posts(
+    posts: List[Dict[str, Any]],
+    client: Optional[bigquery.Client] = None,
+) -> int:
+    """Merges raw Telegram posts into raw_ingestion.telegram_posts deduplicated on post_id."""
+    if not posts:
+        return 0
+
+    bq = client or get_bigquery_client(location="US")
+    target_table = f"`{config.GCP_PROJECT}.{config.BQ_RAW_DATASET}.{config.BQ_TELEGRAM_POSTS_TABLE}`"
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    rows = []
+    for p in posts:
+        ch = str(p.get("channel") or "").lower().replace("@", "").strip()
+        mid = int(p.get("message_id") or 0)
+        post_id = f"telegram_{ch}_{mid}"
+        pub = config.normalize_publisher(config.CONFIGURED_TELEGRAM_CHANNELS.get(ch, ch)) or ch
+
+        rows.append({
+            "post_id": post_id,
+            "channel": ch,
+            "channel_id": str(p.get("channel_id") or ch),
+            "message_id": mid,
+            "publisher": pub,
+            "post_url": p.get("post_url") or f"https://t.me/{ch}/{mid}",
+            "published_at": str(p.get("published_at")),
+            "text": str(p.get("text") or ""),
+            "views": p.get("views"),
+            "forwards": p.get("forwards"),
+            "reactions_count": p.get("reactions") or p.get("reactions_count") or 0,
+            "media_urls": p.get("media_urls") or [],
+            "destination_urls": p.get("destination_urls") or [],
+            "is_sponsored": bool(p.get("is_sponsored", False)),
+            "sponsors_raw": p.get("sponsors_raw") or [],
+            "sponsorship_evidence": p.get("sponsorship_evidence"),
+            "raw_data": str(p.get("raw_data")) if p.get("raw_data") else None,
+            "loaded_at": now_iso,
+            "updated_at": now_iso,
+        })
+
+    merge_sql = f"""
+    MERGE INTO {target_table} AS T
+    USING (
+      SELECT
+        post_id, channel, channel_id, message_id, publisher, post_url,
+        TIMESTAMP(published_at) AS published_at, text, views, forwards,
+        reactions_count, media_urls, destination_urls, is_sponsored,
+        sponsors_raw, sponsorship_evidence,
+        SAFE.PARSE_JSON(raw_data) AS raw_data,
+        TIMESTAMP(loaded_at) AS loaded_at,
+        TIMESTAMP(updated_at) AS updated_at
+      FROM UNNEST(@posts)
+    ) AS S
+    ON T.post_id = S.post_id
+    WHEN MATCHED THEN
+      UPDATE SET
+        views = S.views,
+        forwards = S.forwards,
+        reactions_count = S.reactions_count,
+        publisher = S.publisher,
+        destination_urls = S.destination_urls,
+        is_sponsored = S.is_sponsored,
+        sponsors_raw = S.sponsors_raw,
+        sponsorship_evidence = S.sponsorship_evidence,
+        raw_data = COALESCE(S.raw_data, T.raw_data),
+        updated_at = S.updated_at
+    WHEN NOT MATCHED THEN
+      INSERT (
+        post_id, channel, channel_id, message_id, publisher, post_url,
+        published_at, text, views, forwards, reactions_count, media_urls,
+        destination_urls, is_sponsored, sponsors_raw, sponsorship_evidence,
+        raw_data, loaded_at, updated_at
+      )
+      VALUES (
+        S.post_id, S.channel, S.channel_id, S.message_id, S.publisher, S.post_url,
+        S.published_at, S.text, S.views, S.forwards, S.reactions_count, S.media_urls,
+        S.destination_urls, S.is_sponsored, S.sponsors_raw, S.sponsorship_evidence,
+        S.raw_data, S.loaded_at, S.updated_at
+      )
     """
-    return [dict(r) for r in bq.query(query).result()]
+
+    job_config = bigquery.QueryJobConfig(
+        query_parameters=[
+            bigquery.ArrayQueryParameter(
+                "posts",
+                bigquery.enums.SqlTypeNames.STRUCT,
+                [
+                    bigquery.StructQueryParameter(
+                        None,
+                        bigquery.ScalarQueryParameter("post_id", bigquery.enums.SqlTypeNames.STRING, str(r["post_id"])),
+                        bigquery.ScalarQueryParameter("channel", bigquery.enums.SqlTypeNames.STRING, str(r["channel"])),
+                        bigquery.ScalarQueryParameter("channel_id", bigquery.enums.SqlTypeNames.STRING, str(r["channel_id"])),
+                        bigquery.ScalarQueryParameter("message_id", bigquery.enums.SqlTypeNames.INT64, int(r["message_id"])),
+                        bigquery.ScalarQueryParameter("publisher", bigquery.enums.SqlTypeNames.STRING, str(r["publisher"])),
+                        bigquery.ScalarQueryParameter("post_url", bigquery.enums.SqlTypeNames.STRING, str(r["post_url"])),
+                        bigquery.ScalarQueryParameter("published_at", bigquery.enums.SqlTypeNames.STRING, str(r["published_at"])),
+                        bigquery.ScalarQueryParameter("text", bigquery.enums.SqlTypeNames.STRING, str(r["text"])),
+                        bigquery.ScalarQueryParameter("views", bigquery.enums.SqlTypeNames.INT64, r["views"]),
+                        bigquery.ScalarQueryParameter("forwards", bigquery.enums.SqlTypeNames.INT64, r["forwards"]),
+                        bigquery.ScalarQueryParameter("reactions_count", bigquery.enums.SqlTypeNames.INT64, r["reactions_count"]),
+                        bigquery.ArrayQueryParameter("media_urls", bigquery.enums.SqlTypeNames.STRING, r["media_urls"]),
+                        bigquery.ArrayQueryParameter("destination_urls", bigquery.enums.SqlTypeNames.STRING, r["destination_urls"]),
+                        bigquery.ScalarQueryParameter("is_sponsored", "BOOL", bool(r["is_sponsored"])),
+                        bigquery.ArrayQueryParameter("sponsors_raw", bigquery.enums.SqlTypeNames.STRING, r["sponsors_raw"]),
+                        bigquery.ScalarQueryParameter("sponsorship_evidence", bigquery.enums.SqlTypeNames.STRING, r["sponsorship_evidence"]),
+                        bigquery.ScalarQueryParameter("raw_data", bigquery.enums.SqlTypeNames.STRING, r["raw_data"]),
+                        bigquery.ScalarQueryParameter("loaded_at", bigquery.enums.SqlTypeNames.STRING, str(r["loaded_at"])),
+                        bigquery.ScalarQueryParameter("updated_at", bigquery.enums.SqlTypeNames.STRING, str(r["updated_at"])),
+                    )
+                    for r in rows
+                ],
+            )
+        ]
+    )
+
+    query_job = bq.query(merge_sql, job_config=job_config)
+    query_job.result()
+    affected = query_job.num_dml_affected_rows or len(posts)
+    logger.info(f"Merged {affected} raw Telegram posts into {target_table}.")
+    return affected
+
+
+def fetch_telegram_channel_cursors(
+    overlap: int = 15,
+    client: Optional[bigquery.Client] = None,
+) -> Dict[str, int]:
+    """
+    Fetches the highest message_id per channel from raw_ingestion.telegram_posts
+    and applies an overlap offset to guarantee no dropped messages across missed runs.
+    Returns {channel_username: min_id}.
+    """
+    bq = client or get_bigquery_client(location="US")
+    query = f"""
+    SELECT LOWER(channel) as channel, MAX(message_id) as last_message_id
+    FROM `{config.GCP_PROJECT}.{config.BQ_RAW_DATASET}.{config.BQ_TELEGRAM_POSTS_TABLE}`
+    GROUP BY channel
+    """
+    cursors: Dict[str, int] = {}
+    try:
+        for row in bq.query(query).result():
+            ch = str(row.channel or "").lower().replace("@", "").strip()
+            max_id = int(row.last_message_id or 0)
+            cursors[ch] = max(0, max_id - overlap)
+    except Exception as e:
+        logger.warning(f"Could not fetch telegram channel cursors from BigQuery: {e}")
+    return cursors
+

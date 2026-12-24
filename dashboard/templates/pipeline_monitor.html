@@ -1,39 +1,31 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>BIM</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2.31.0">
-  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png?v=2.31.0">
-  <link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png?v=2.31.0">
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=2.31.0">
-  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v=2.31.0">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=3.0.0">
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png?v=3.0.0">
+  <link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png?v=3.0.0">
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=3.0.0">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png?v=3.0.0">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css?v=2.31.0">
-  <link rel="stylesheet" href="/static/monitor.css?v=2.31.0">
+  <link rel="stylesheet" href="/static/style.css?v=3.2.3">
+  <link rel="stylesheet" href="/static/monitor.css?v=3.0.0">
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
 </head>
 <body>
-  <header class="top-header">
-    <div class="header-inner header-flex">
-      <div class="header-title-row" style="margin-bottom:0;">
-        <span class="brand-bim">BIM</span>
-        <h1 class="header-title">Pipeline Monitor</h1>
-      </div>
-      <nav class="header-nav">
-        <a href="/" class="nav-link">Dashboard</a>
-        <span class="nav-divider">|</span>
-        <a href="/review" class="nav-link nav-review">
-          Review <span class="review-badge" id="pm-nav-review-badge">0</span>
-        </a>
-        <span class="nav-divider">|</span>
-        <a href="/pipeline-monitor" class="nav-link active">Pipeline Monitor</a>
-      </nav>
-    </div>
+  <!-- TOP APPLE NAVIGATION HEADER -->
+  <header class="top">
+    <div class="brand"><b>BIM</b> / asiaone</div>
+    <nav class="navigation" aria-label="Main navigation">
+      <a href="/" class="nav-btn" aria-selected="false">Dashboard</a>
+      <a href="/review" class="nav-btn" aria-selected="false">Review · <span id="pm-nav-review-badge">0</span></a>
+      <a href="/pipeline-monitor" class="nav-btn" aria-selected="true">Pipeline Monitor</a>
+    </nav>
   </header>
 
   <main class="dashboard-container pm-page">
@@ -160,7 +152,6 @@
             </div>
           </div>
           <div id="insp-body"></div>
-          <div id="pm-sidebar-huginn" class="pm-sidebar-huginn"></div>
         </aside>
       </div>
     </section>
@@ -406,7 +397,22 @@
     </div>
   </main>
 
-  <script src="/static/monitor_components.js?v=2.31.0"></script>
-  <script src="/static/pipeline_monitor.js?v=2.31.0"></script>
+  <!-- Clean Analyst Footer -->
+  <footer class="app-footer" style="margin-top: 48px; border-top: 1px solid var(--border-light); padding: 20px 0; background: #FFFFFF; font-size: 12px; color: var(--text-muted);">
+    <div class="header-inner" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+      <span>BIM &copy; 2026 Singapore News Sponsored Content Monitoring</span>
+      <div style="display: flex; align-items: center; gap: 16px;">
+        <a href="/review?tab=dictionary" style="color: var(--text-muted); text-decoration: none;">Dictionary</a>
+        <span>&bull;</span>
+        <a href="/pipeline-monitor" style="color: var(--text-muted); text-decoration: none; font-weight: 600;">Pipeline Monitor</a>
+        <span>&bull;</span>
+        <span id="footer-version" style="color: var(--text-light);">v3.0.0</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/static/monitor_components.js?v=3.0.0"></script>
+  <script src="/static/pipeline_monitor.js?v=3.0.0"></script>
 </body>
 </html>
+

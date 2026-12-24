@@ -208,7 +208,39 @@
       return node;
     }
 
-    if (isStandaloneClf) {
+    if (byId.website_ingestion || byId.telegram_discovery) {
+      // Production Ingestion & Serving Pipeline (Parallel Execution DAG)
+      const X0 = 24;
+      const X1 = 280;
+      const X2 = 560;
+      
+      const Y_web = 36;
+      const Y_tg = 96;
+      const Y_clf = 66;
+      const Y_bq = 66;
+      const Y_met = 156;
+
+      groups.push({
+        id: "g_ing",
+        label: "Production Ingestion & Serving Pipeline (Parallel Sources & Independent Tracking)",
+        x: 12,
+        y: 14,
+        w: 800,
+        h: 218,
+        cls: ""
+      });
+
+      const nWeb = addStageNode("website_ingestion", "Website Ingestion (9 Apify)", X0, Y_web, { w: 220 });
+      const nTg = addStageNode("telegram_discovery", "Hourly Telegram (MTProto)", X0, Y_tg, { w: 220 });
+      const nClf = addStageNode("classifier", "Sponsor Classification & Grouping", X1, Y_clf, { w: 240 });
+      const nBq = addStageNode("bigquery_updates", "BigQuery Updates", X2, Y_bq, { w: 190 });
+      const nMet = addStageNode("telegram_metrics", "Telegram Checkpoint Tracking (10m)", X0, Y_met, { w: 220 });
+
+      if (nWeb && nClf) edges.push({ from: nWeb, to: nClf, type: "solid", label: "articles" });
+      if (nTg && nClf) edges.push({ from: nTg, to: nClf, type: "solid", label: "messages" });
+      if (nClf && nBq) edges.push({ from: nClf, to: nBq, type: "solid", label: "unified" });
+      if (nMet && nBq) edges.push({ from: nMet, to: nBq, type: "dashed", label: "1h-48h" });
+    } else if (isStandaloneClf) {
       // Standalone Classifier Execution Workflow DAG (no fabricated ingestion path)
       groups.push({ id: "g_clf", label: "BIM V2.2 Classifier Execution", x: 18, y: 18, w: 562, h: 112, cls: "" });
       const nTrig = addStageNode("trigger", "Trigger", 34, 54, { w: 152 });

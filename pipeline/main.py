@@ -39,7 +39,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--mode",
-        choices=["all", "website", "telegram", "classify", "campaigns", "track-telegram", "audit-telegram"],
+        choices=["all", "weekly", "website", "telegram", "classify", "campaigns", "track-telegram", "audit-telegram"],
         default="all",
         help="Pipeline execution mode (default: all)",
     )
@@ -203,7 +203,7 @@ def main() -> int:
         total_metrics = 0
 
         # 1. Website Ingestion
-        if args.mode in ("all", "website"):
+        if args.mode in ("all", "weekly", "website"):
             logger.info(f"--- Running Website Ingestion ({start_date_str} to {end_date_str}) ---")
             website_records = ingest_website(
                 start_date=start_date_str,
@@ -214,7 +214,7 @@ def main() -> int:
             total_website = len(website_records)
 
         # 2. Telegram Ingestion
-        if args.mode in ("all", "telegram"):
+        if args.mode in ("all", "weekly", "telegram"):
             logger.info("--- Running Telegram MTProto Ingestion ---")
             known_articles = website_records if "website_records" in locals() else None
             telegram_records = ingest_telegram(

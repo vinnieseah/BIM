@@ -20,7 +20,7 @@ BQ_RAW_DATASET = os.environ.get("BQ_RAW_DATASET", "raw_ingestion")
 # BigQuery Tables (4 Core Production Tables)
 BQ_SPONSORS_TABLE = os.environ.get("BQ_SPONSORS_TABLE", "sponsors")
 BQ_INDUSTRY_OUTPUT_TABLE = os.environ.get("BQ_INDUSTRY_OUTPUT_TABLE", "industry_output")
-BQ_METRICS_TABLE = os.environ.get("BQ_METRICS_TABLE", "sponsored_post_metrics")
+BQ_METRICS_TABLE = os.environ.get("BQ_METRICS_TABLE", "telegram_metrics")
 BQ_DICTIONARY_TABLE = os.environ.get("BQ_DICTIONARY_TABLE", "dictionary")
 BQ_TELEGRAM_POSTS_TABLE = os.environ.get("BQ_TELEGRAM_POSTS_TABLE", "telegram_posts")
 

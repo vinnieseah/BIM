@@ -87,20 +87,79 @@ async def get_health():
 
 @app.get("/", response_class=FileResponse)
 @app.get("/dashboard", response_class=FileResponse)
+@app.get("/overview", response_class=FileResponse)
 async def serve_index():
     return FileResponse(os.path.join(TEMPLATES_DIR, "index.html"))
+
+@app.get("/advertisers")
+async def serve_advertisers():
+    return RedirectResponse(url="/", status_code=302)
+
+@app.get("/publishers")
+async def serve_publishers():
+    return RedirectResponse(url="/", status_code=302)
+
+@app.get("/campaigns")
+async def serve_campaigns():
+    return RedirectResponse(url="/", status_code=302)
 
 @app.get("/review", response_class=FileResponse)
 async def serve_review():
     return FileResponse(os.path.join(TEMPLATES_DIR, "review.html"))
 
-@app.get("/content", response_class=FileResponse)
+@app.get("/content")
 async def serve_content():
-    return FileResponse(os.path.join(TEMPLATES_DIR, "content.html"))
+    return RedirectResponse(url="/", status_code=302)
 
 @app.get("/dictionary")
 async def serve_dictionary():
     return RedirectResponse(url="/review?tab=dictionary", status_code=302)
+
+@app.get("/api/campaigns")
+async def get_campaigns(search: str = "", industry: str = "All", publisher: str = "All"):
+    try:
+        return await asyncio.to_thread(bq_service.get_campaigns_list, search, industry, publisher)
+    except Exception as e:
+        print(f"Error in /api/campaigns: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/campaigns/{campaign_id}")
+async def get_campaign_detail(campaign_id: str):
+    try:
+        return await asyncio.to_thread(bq_service.get_campaign_detail, campaign_id)
+    except Exception as e:
+        print(f"Error in /api/campaigns/{campaign_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/advertisers")
+async def get_advertisers(
+    search: str = "",
+    industry: str = "All",
+    publisher: str = "All",
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None
+):
+    try:
+        return await asyncio.to_thread(bq_service.get_advertisers_list, search, industry, publisher, 200, start_date, end_date)
+    except Exception as e:
+        print(f"Error in /api/advertisers: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/advertisers/{sponsor:path}/campaigns")
+async def get_advertiser_campaigns(sponsor: str):
+    try:
+        return await asyncio.to_thread(bq_service.get_advertiser_campaigns, sponsor)
+    except Exception as e:
+        print(f"Error in /api/advertisers/{sponsor}/campaigns: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/publishers")
+async def get_publishers_summary():
+    try:
+        return await asyncio.to_thread(bq_service.get_publishers_summary)
+    except Exception as e:
+        print(f"Error in /api/publishers: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/review/summary")
 async def get_review_summary():
@@ -351,6 +410,14 @@ async def save_resolved_sponsors(payload: Dict[str, Any]):
 
         res["sync_status"] = "success"
         res["message"] = "Review saved successfully."
+
+        # Trigger campaign reclustering asynchronously in background
+        try:
+            from pipeline.classifier.campaigns import run_campaign_clustering
+            asyncio.create_task(asyncio.to_thread(run_campaign_clustering, save=True, lookback_days=30))
+        except Exception as ce:
+            print(f"[CAMPAIGN_RECLUSTER_WARN] {ce}")
+
         return res
     except ValueError as ve:
         msg = str(ve)
@@ -381,6 +448,14 @@ async def apply_review_action(payload: Dict[str, Any]):
         bq_service.bump_data_version()
         res["sync_status"] = "success"
         res["message"] = "Review saved successfully."
+
+        # Trigger campaign reclustering asynchronously in background
+        try:
+            from pipeline.classifier.campaigns import run_campaign_clustering
+            asyncio.create_task(asyncio.to_thread(run_campaign_clustering, save=True, lookback_days=30))
+        except Exception as ce:
+            print(f"[CAMPAIGN_RECLUSTER_WARN] {ce}")
+
         return res
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
@@ -414,48 +489,66 @@ def sanitize_filters(filters: Optional[Dict[str, Any]] = None, default_dates: bo
     f["sponsor_view"] = "parent_groups" if sv_raw in ("parent_groups", "parent", "groups") else "individual"
     return f
 
-@app.post("/api/dashboard/summary")
-async def get_summary(filters: Optional[Dict[str, Any]] = None):
-    filters = sanitize_filters(filters)
+async def _extract_request_data(request: Request) -> Dict[str, Any]:
+    if request.method == "POST":
+        try:
+            body = await request.json()
+            return body if isinstance(body, dict) else {}
+        except Exception:
+            return {}
+    return dict(request.query_params)
+
+def _extract_filters_from_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
+    if "filters" in payload and isinstance(payload["filters"], dict):
+        return payload["filters"]
+    return payload
+
+@app.api_route("/api/dashboard/summary", methods=["GET", "POST"])
+async def get_summary(request: Request):
+    data = await _extract_request_data(request)
+    filters = sanitize_filters(_extract_filters_from_payload(data))
     try:
         return await asyncio.to_thread(bq_service.get_kpi_summary, filters)
     except Exception as e:
         print(f"Error in /api/dashboard/summary: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/api/dashboard/weekly-trend")
-async def get_weekly_trend(filters: Optional[Dict[str, Any]] = None):
-    filters = sanitize_filters(filters)
+@app.api_route("/api/dashboard/weekly-trend", methods=["GET", "POST"])
+async def get_weekly_trend(request: Request):
+    data = await _extract_request_data(request)
+    filters = sanitize_filters(_extract_filters_from_payload(data))
     try:
         return await asyncio.to_thread(bq_service.get_weekly_trend, filters)
     except Exception as e:
         print(f"Error in /api/dashboard/weekly-trend: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/api/dashboard/publishers")
-async def get_publishers(filters: Optional[Dict[str, Any]] = None):
-    filters = sanitize_filters(filters)
-    selected_pub = filters.get("selected_publisher") or "AsiaOne"
+@app.api_route("/api/dashboard/publishers", methods=["GET", "POST"])
+async def get_publishers(request: Request):
+    data = await _extract_request_data(request)
+    filters = sanitize_filters(_extract_filters_from_payload(data))
+    selected_pub = filters.get("selected_publisher") or data.get("selected_publisher") or "AsiaOne"
     try:
         return await asyncio.to_thread(bq_service.get_publisher_analysis, filters, selected_pub)
     except Exception as e:
         print(f"Error in /api/dashboard/publishers: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/api/dashboard/industries")
-async def get_industries(filters: Optional[Dict[str, Any]] = None):
-    filters = sanitize_filters(filters)
-    selected_ind = filters.get("selected_industry") or "Financial Services (Banking, Insurance, FinTech)"
+@app.api_route("/api/dashboard/industries", methods=["GET", "POST"])
+async def get_industries(request: Request):
+    data = await _extract_request_data(request)
+    filters = sanitize_filters(_extract_filters_from_payload(data))
+    selected_ind = filters.get("selected_industry") or data.get("selected_industry") or "Financial Services (Banking, Insurance, FinTech)"
     try:
         return await asyncio.to_thread(bq_service.get_industry_analysis, filters, selected_ind)
     except Exception as e:
         print(f"Error in /api/dashboard/industries: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/api/dashboard/company-spotlight")
-async def get_company_spotlight(payload: Optional[Dict[str, Any]] = None):
-    payload = payload or {}
-    raw_filters = payload.get("filters")
+@app.api_route("/api/dashboard/company-spotlight", methods=["GET", "POST"])
+async def get_company_spotlight(request: Request):
+    payload = await _extract_request_data(request)
+    raw_filters = payload.get("filters") if "filters" in payload else payload
     has_explicit_dates = bool(isinstance(raw_filters, dict) and (raw_filters.get("start_date") or raw_filters.get("end_date")))
     filters = sanitize_filters(raw_filters, default_dates=has_explicit_dates)
     company_name = payload.get("company_name", "DBS")
@@ -467,40 +560,75 @@ async def get_company_spotlight(payload: Optional[Dict[str, Any]] = None):
         print(f"Error in /api/dashboard/company-spotlight: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/api/dashboard/telegram-engagement")
-async def get_telegram_engagement(filters: Optional[Dict[str, Any]] = None):
-    has_explicit_dates = bool(isinstance(filters, dict) and (filters.get("start_date") or filters.get("end_date")))
-    filters = sanitize_filters(filters, default_dates=has_explicit_dates)
+@app.api_route("/api/dashboard/telegram-engagement", methods=["GET", "POST"])
+async def get_telegram_engagement(request: Request):
+    data = await _extract_request_data(request)
+    raw_filters = _extract_filters_from_payload(data)
+    has_explicit_dates = bool(isinstance(raw_filters, dict) and (raw_filters.get("start_date") or raw_filters.get("end_date")))
+    filters = sanitize_filters(raw_filters, default_dates=has_explicit_dates)
     try:
         return await asyncio.to_thread(bq_service.get_telegram_engagement_summary, filters)
     except Exception as e:
         print(f"Error in /api/dashboard/telegram-engagement: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/api/dashboard/cross-market")
-async def get_cross_market(filters: Optional[Dict[str, Any]] = None):
-    filters = sanitize_filters(filters)
+@app.api_route("/api/dashboard/cross-market", methods=["GET", "POST"])
+async def get_cross_market(request: Request):
+    data = await _extract_request_data(request)
+    filters = sanitize_filters(_extract_filters_from_payload(data))
     try:
         return await asyncio.to_thread(bq_service.get_cross_market, filters)
     except Exception as e:
         print(f"Error in /api/dashboard/cross-market: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/api/dashboard/competitors")
-async def get_competitors(filters: Optional[Dict[str, Any]] = None):
-    filters = sanitize_filters(filters)
+@app.api_route("/api/dashboard/competitors", methods=["GET", "POST"])
+async def get_competitors(request: Request):
+    data = await _extract_request_data(request)
+    filters = sanitize_filters(_extract_filters_from_payload(data))
     try:
         return await asyncio.to_thread(bq_service.get_competitor_signals, filters)
     except Exception as e:
         print(f"Error in /api/dashboard/competitors: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/api/dashboard/content")
-async def get_content(payload: Optional[Dict[str, Any]] = None):
-    payload = payload or {}
-    filters = sanitize_filters(payload.get("filters"))
-    page = payload.get("page", 1)
-    limit = payload.get("limit", 50)
+@app.api_route("/api/dashboard/telegram-performance", methods=["GET", "POST"])
+async def get_telegram_performance(request: Request):
+    filters = {}
+    if request.method == "POST":
+        try:
+            body = await request.json()
+            filters = body if isinstance(body, dict) else {}
+        except Exception:
+            filters = {}
+    else:
+        filters = dict(request.query_params)
+    filters = sanitize_filters(filters)
+    try:
+        return await asyncio.to_thread(bq_service.get_telegram_performance_summary, filters)
+    except Exception as e:
+        print(f"Error in /api/dashboard/telegram-performance: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/dashboard/telegram-post/{post_id:path}")
+async def get_telegram_post(post_id: str):
+    try:
+        res = await asyncio.to_thread(bq_service.get_telegram_post_detail, post_id)
+        if not res.get("found", True):
+            raise HTTPException(status_code=404, detail=res.get("error", "Post not found"))
+        return res
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error in /api/dashboard/telegram-post: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.api_route("/api/dashboard/content", methods=["GET", "POST"])
+async def get_content(request: Request):
+    payload = await _extract_request_data(request)
+    filters = sanitize_filters(payload.get("filters") if "filters" in payload else payload)
+    page = int(payload.get("page", 1))
+    limit = int(payload.get("limit", 50))
     try:
         return await asyncio.to_thread(bq_service.get_content_explorer, filters, page, limit)
     except Exception as e:
