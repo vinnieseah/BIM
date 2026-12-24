@@ -376,9 +376,6 @@ def clean_sponsor_name(value: Any) -> Optional[str]:
     # Reject non-commercial journalistic phrases
     if any(p in s.lower() for p in NON_SPONSOR_PHRASES):
         return None
-    # Handle known social handles and commercial aliases
-    if s.lower() in ("@fourstarsg", "fourstarsg", "@fourstarmattress", "fourstarmattress"):
-        return "Four Star Industries"
     return s
 
 

@@ -23,15 +23,12 @@ CREATE TABLE IF NOT EXISTS `asiaone-generative-ai.raw_ingestion.telegram_posts` 
   views INT64 OPTIONS(description="Raw view count captured at message ingestion time"),
   forwards INT64 OPTIONS(description="Raw forward and share count captured at ingestion time"),
   reactions_count INT64 OPTIONS(description="Total aggregated reaction count at ingestion time"),
-  media_urls ARRAY<STRING> OPTIONS(description="Attached media file links or photo hashes"),
+  media_urls ARRAY<STRING> OPTIONS(description="Array of attached media URLs, photo hashes, or document links"),
   raw_data JSON OPTIONS(description="Complete unmodified Telegram API MTProto JSON payload for forensic replay"),
-  apify_task_id STRING OPTIONS(description="Legacy ingestion task identifier if applicable"),
-  apify_run_id STRING OPTIONS(description="Legacy ingestion run identifier if applicable"),
-  apify_dataset_id STRING OPTIONS(description="Legacy ingestion dataset identifier if applicable"),
   loaded_at TIMESTAMP NOT NULL OPTIONS(description="Initial pipeline ingestion timestamp UTC"),
   channel_id STRING OPTIONS(description="Telegram native channel integer ID as string"),
   publisher STRING OPTIONS(description="Canonical news publisher brand (e.g. CNA, Mothership)"),
-  destination_urls ARRAY<STRING> OPTIONS(description="Resolved unshortened destination URLs extracted from message links/buttons"),
+  destination_urls ARRAY<STRING> OPTIONS(description="Resolved unshortened destination URLs extracted from message links or inline buttons"),
   is_sponsored BOOLEAN OPTIONS(description="Boolean indicator whether message text matched sponsorship disclosure patterns"),
   sponsors_raw ARRAY<STRING> OPTIONS(description="Extracted raw advertiser or sponsor candidate names"),
   sponsorship_evidence STRING OPTIONS(description="Specific disclosure phrase, badge, or tag confirming sponsorship"),
@@ -154,14 +151,8 @@ CREATE TABLE IF NOT EXISTS `asiaone-generative-ai.branded_content.dictionary` (
   true_name STRING NOT NULL OPTIONS(description="Canonical display name of the sponsor with proper capitalization and branding"),
   aliases ARRAY<STRING> OPTIONS(description="Array of alternate brand names, colloquial spellings, and historical aliases"),
   primary_industry STRING OPTIONS(description="Authoritative primary industry (strictly one of 22 BIM canonical industries)"),
-  subsumed_under_id STRING OPTIONS(description="Primary parent sponsor ID for direct child-to-parent hierarchy rollup"),
-  entity_type STRING OPTIONS(description="Entity category: COMPANY, BRAND, EVENT, GOVERNMENT_AGENCY, EDUCATIONAL_INSTITUTION, PROPERTY, PRODUCT, ORGANISATION"),
-  legal_name STRING OPTIONS(description="Full registered corporate legal name (e.g., DBS Bank Ltd, Grab Holdings Inc)"),
-  sub_industry STRING OPTIONS(description="Granular business vertical, domain specialization, or sector descriptor"),
-  verification_status STRING OPTIONS(description="Analyst review verification status: VERIFIED, PROVISIONAL, or UNVERIFIED"),
-  supporting_evidence STRING OPTIONS(description="Research notes or official registration links justifying entity entry"),
-  updated_at TIMESTAMP OPTIONS(description="Timestamp when entity record was last modified"),
-  parent_ids ARRAY<STRING> OPTIONS(description="Array of parent sponsor IDs representing corporate ownership or group hierarchy")
+  parent_sponsor_id STRING OPTIONS(description="Direct parent sponsor ID for corporate ownership and group hierarchy rollup"),
+  updated_at TIMESTAMP OPTIONS(description="Timestamp when entity record was last modified")
 )
 CLUSTER BY sponsor_id, primary_industry;
 
@@ -169,16 +160,16 @@ CLUSTER BY sponsor_id, primary_industry;
 -- PHYSICAL TABLES ARCHITECTURE SUMMARY (Strictly 5 Physical Tables):
 --
 -- Dataset: branded_content (asia-southeast1)
--- 1. `sponsors` (35 columns) — All sponsored placements, sponsorship evidence, resolved sponsor identities,
+-- 1. `sponsors` (34 columns) — All sponsored placements, sponsorship evidence, resolved sponsor identities,
 --                 industry classifications, review status, campaign IDs, package IDs,
 --                 and multi-sponsor classifications array.
--- 2. `dictionary` (14 columns) — Canonical advertisers, aliases, industries, and corporate brand hierarchies.
+-- 2. `dictionary` (6 columns) — Canonical advertisers, aliases, industries, and direct parent hierarchy.
 --
 -- Dataset: raw_ingestion (US)
--- 3. `telegram_posts` (22 columns) — Master raw Telegram posts and ingestion state.
+-- 3. `telegram_posts` (19 columns) — Master raw Telegram posts and ingestion state (pure native MTProto).
 -- 4. `telegram_metrics` (12 columns) — Engagement observations and 5-checkpoint history (1h, 3h, 8h, 24h, 48h).
 -- 5. `operations_log` (12 columns) — Unified operational events, ingestion runs, review actions, and audit trail.
 --
 -- Note: Views, materialized views, duplicate staging tables, and separate classification/audit
--- tables have been completely eliminated. Total columns across 5 tables: 95 columns.
+-- tables have been completely eliminated. Total columns across 5 tables: 83 columns.
 -- ==============================================================================

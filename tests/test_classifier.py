@@ -75,12 +75,21 @@ def test_unresolved_sponsor_routes_to_review(mock_dictionary):
     assert res["confidence_score"] < 0.85
 
 
-def test_fuzzy_candidate_without_ai_does_not_auto_accept(mock_dictionary):
-    # "Starbucks Coff" has fuzzy similarity >= 85 with "Starbucks Coffee",
-    # but without AI verification, it must NOT auto-accept.
+def test_tier_2_guarded_fuzzy_match(mock_dictionary):
+    # "Starbucks Coff" has fuzzy similarity 93.3% >= 92% with "Starbucks Coffee"
     res = classify_sponsor("Starbucks Coff", mock_dictionary, ai_fallback=False)
+    assert res["normalized_sponsor"] == "Starbucks"
+    assert res["confidence_score"] >= 0.92
+    assert "Tier 2" in res["method"]
+    assert res["review_flag"] == "No Review"
+
+
+def test_fuzzy_candidate_without_ai_does_not_auto_accept(mock_dictionary):
+    # "Starbucks Cafe" has fuzzy similarity 86.7% with "Starbucks Coffee" (< 92% threshold),
+    # so without AI verification, it must NOT auto-accept and must route to Tier 4 review.
+    res = classify_sponsor("Starbucks Cafe", mock_dictionary, ai_fallback=False)
     assert res["review_flag"] == "Resolve"
-    assert "Tier 5" in res["method"]
+    assert "Tier 4" in res["method"]
 
 
 def test_fuzzy_candidate_with_ai_verification(mock_dictionary, monkeypatch):
@@ -95,9 +104,9 @@ def test_fuzzy_candidate_with_ai_verification(mock_dictionary, monkeypatch):
 
     monkeypatch.setattr("pipeline.classifier.classify.verify_candidate_match", mock_verify)
     res = classify_sponsor(
-        "Starbucks Coff",
+        "Starbucks Cafe",
         mock_dictionary,
-        title="1-for-1 beverage at Starbucks Coff",
+        title="1-for-1 beverage at Starbucks Cafe",
         content_text="Visit any store for promotion",
         ai_fallback=True,
     )

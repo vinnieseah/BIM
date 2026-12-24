@@ -28,22 +28,21 @@ PHYSICAL_DASHBOARD_CONTENT = f"""(
 WITH parent_lookup AS (
   SELECT
     child.sponsor_id AS child_sponsor_id,
-    ARRAY_AGG(p.sponsor_id ORDER BY p.sponsor_id ASC) AS parent_ids,
-    ARRAY_AGG(COALESCE(NULLIF(TRIM(p.true_name), ''), p.sponsor_id) ORDER BY p.sponsor_id ASC) AS parent_names,
-    ARRAY_AGG(
-      STRUCT(
-        p.sponsor_id,
-        NULLIF(TRIM(p.true_name), '') AS true_name,
-        p.primary_industry,
-        'OWNED_BY' AS relationship_type
-      )
-      ORDER BY p.sponsor_id ASC
-    ) AS parents
-  FROM `{PROJECT_ID}.{DATASET_ID}.dictionary` AS child,
-  UNNEST(child.parent_ids) AS pid
+    [p.sponsor_id] AS parent_ids,
+    [COALESCE(NULLIF(TRIM(p.true_name), ''), p.sponsor_id)] AS parent_names,
+    [STRUCT(
+      p.sponsor_id,
+      NULLIF(TRIM(p.true_name), '') AS true_name,
+      p.primary_industry,
+      'OWNED_BY' AS relationship_type
+    )] AS parents,
+    p.sponsor_id AS parent_sponsor_id,
+    COALESCE(NULLIF(TRIM(p.true_name), ''), p.sponsor_id) AS parent_sponsor_name,
+    p.primary_industry AS parent_primary_industry
+  FROM `{PROJECT_ID}.{DATASET_ID}.dictionary` AS child
   INNER JOIN `{PROJECT_ID}.{DATASET_ID}.dictionary` AS p
-    ON pid = p.sponsor_id
-  GROUP BY child.sponsor_id
+    ON child.parent_sponsor_id = p.sponsor_id
+  WHERE child.parent_sponsor_id IS NOT NULL AND TRIM(child.parent_sponsor_id) != ''
 )
 SELECT
     s.record_id,
@@ -99,28 +98,28 @@ SELECT
     io.method,
     io.review_flag,
     io.processed_at,
-    (d.entity_type = 'EVENT') AS is_event,
-    COALESCE(NULLIF(TRIM(d.entity_type), ''), 'COMPANY') AS entity_type,
-    NULLIF(TRIM(d.legal_name), '') AS legal_name,
-    NULLIF(TRIM(d.sub_industry), '') AS sub_industry,
-    COALESCE(NULLIF(TRIM(d.verification_status), ''), 'VERIFIED') AS verification_status,
+    FALSE AS is_event,
+    'COMPANY' AS entity_type,
+    CAST(NULL AS STRING) AS legal_name,
+    CAST(NULL AS STRING) AS sub_industry,
+    'VERIFIED' AS verification_status,
     IFNULL(pl.parent_ids, CAST([] AS ARRAY<STRING>)) AS parent_ids,
     IFNULL(pl.parent_names, CAST([] AS ARRAY<STRING>)) AS parent_names,
     IFNULL(
       pl.parents,
       CAST([] AS ARRAY<STRUCT<sponsor_id STRING, true_name STRING, primary_industry STRING, relationship_type STRING>>)
     ) AS parents,
-    pl.parent_ids[SAFE_OFFSET(0)] AS subsumed_under_id,
-    (pl.parent_ids IS NOT NULL AND ARRAY_LENGTH(pl.parent_ids) > 0) AS sponsor_is_child,
-    pl.parent_ids[SAFE_OFFSET(0)] AS parent_sponsor_id,
-    pl.parent_names[SAFE_OFFSET(0)] AS parent_sponsor_name,
-    pl.parents[SAFE_OFFSET(0)].primary_industry AS parent_primary_industry,
+    pl.parent_sponsor_id AS subsumed_under_id,
+    (pl.parent_sponsor_id IS NOT NULL AND TRIM(pl.parent_sponsor_id) != '') AS sponsor_is_child,
+    pl.parent_sponsor_id,
+    pl.parent_sponsor_name,
+    pl.parent_primary_industry,
 
     -- Dashboard Compatibility Fields
     s.content_type AS display_format,
     s.content_type AS format,
-    pl.parent_ids[SAFE_OFFSET(0)] AS reporting_group_id,
-    pl.parent_names[SAFE_OFFSET(0)] AS reporting_group_name,
+    pl.parent_sponsor_id AS reporting_group_id,
+    pl.parent_sponsor_name AS reporting_group_name,
     IFNULL(pl.parent_ids, CAST([] AS ARRAY<STRING>)) AS reporting_group_ids,
     IFNULL(pl.parent_names, CAST([] AS ARRAY<STRING>)) AS reporting_group_names,
     CAST(NULL AS STRING) AS meta_ad_id,
@@ -379,15 +378,8 @@ class BigQueryDataService:
             ARRAY_TO_STRING(d.aliases, ' | ') as aliases_str,
             d.aliases,
             ARRAY_CONCAT([d.true_name], IFNULL(d.aliases, CAST([] AS ARRAY<STRING>))) AS combined_name_pool,
-            NULLIF(TRIM(d.subsumed_under_id), '') AS subsumed_under_id,
-            (d.entity_type = 'EVENT') AS is_event,
-            COALESCE(NULLIF(TRIM(d.entity_type), ''), 'COMPANY') AS entity_type,
-            NULLIF(TRIM(d.legal_name), '') AS legal_name,
-            NULLIF(TRIM(d.sub_industry), '') AS sub_industry,
-            COALESCE(NULLIF(TRIM(d.verification_status), ''), 'VERIFIED') AS verification_status,
-            NULLIF(TRIM(d.supporting_evidence), '') AS supporting_evidence,
-            d.updated_at,
-            IFNULL(d.parent_ids, CAST([] AS ARRAY<STRING>)) AS parent_ids
+            NULLIF(TRIM(d.parent_sponsor_id), '') AS parent_sponsor_id,
+            d.updated_at
         FROM {DICTIONARY_TABLE} AS d
         """
         try:
@@ -395,50 +387,30 @@ class BigQueryDataService:
             id_to_entry = {r.sponsor_id: r for r in rows if getattr(r, "sponsor_id", None)}
             dict_list = []
             for r in rows:
-                pids_raw = list(getattr(r, "parent_ids", None) or [])
+                clean_pid = str(getattr(r, "parent_sponsor_id", None) or "").strip()
                 parents_struct = []
-                seen_pids = set()
-                for pid in pids_raw:
-                    clean_pid = str(pid or "").strip()
-                    if clean_pid and clean_pid != r.sponsor_id and clean_pid in id_to_entry and clean_pid not in seen_pids:
-                        seen_pids.add(clean_pid)
-                        parent_row = id_to_entry[clean_pid]
-                        pname = parent_row.true_name or clean_pid
-                        pind = parent_row.primary_industry or ""
-                        parents_struct.append({
-                            "sponsor_id": clean_pid,
-                            "parent_sponsor_id": clean_pid,
-                            "true_name": pname,
-                            "name": pname,
-                            "primary_industry": pind,
-                            "relationship_type": "ORGANISED_BY" if getattr(r, "is_event", False) is True else "OWNED_BY",
-                            "verification_status": "VERIFIED",
-                            "supporting_evidence": "",
-                        })
+                parent_ids = []
+                parent_names = []
+                first_pname = ""
+                if clean_pid and clean_pid != r.sponsor_id and clean_pid in id_to_entry:
+                    parent_row = id_to_entry[clean_pid]
+                    pname = parent_row.true_name or clean_pid
+                    pind = parent_row.primary_industry or ""
+                    parents_struct.append({
+                        "sponsor_id": clean_pid,
+                        "parent_sponsor_id": clean_pid,
+                        "true_name": pname,
+                        "name": pname,
+                        "primary_industry": pind,
+                        "relationship_type": "OWNED_BY",
+                        "verification_status": "VERIFIED",
+                        "supporting_evidence": "",
+                    })
+                    parent_ids = [clean_pid]
+                    parent_names = [pname]
+                    first_pname = pname
 
-                if not parents_struct:
-                    sub_id = (getattr(r, "subsumed_under_id", None) or "").strip() or None
-                    if sub_id and sub_id != r.sponsor_id and sub_id in id_to_entry:
-                        parent_row = id_to_entry[sub_id]
-                        pname = parent_row.true_name or sub_id
-                        pind = parent_row.primary_industry or ""
-                        parents_struct.append({
-                            "sponsor_id": sub_id,
-                            "parent_sponsor_id": sub_id,
-                            "true_name": pname,
-                            "name": pname,
-                            "primary_industry": pind,
-                            "relationship_type": "ORGANISED_BY" if getattr(r, "is_event", False) is True else "OWNED_BY",
-                            "verification_status": "VERIFIED",
-                            "supporting_evidence": "",
-                        })
-
-                parent_ids = [p["sponsor_id"] for p in parents_struct]
-                parent_names = [p["true_name"] for p in parents_struct]
                 first_pid = parent_ids[0] if parent_ids else None
-                first_pname = parent_names[0] if parent_names else ""
-                is_evt = getattr(r, "is_event", None)
-                ent_type = (getattr(r, "entity_type", None) or "").strip() or ("EVENT" if is_evt is True else "COMPANY")
 
                 dict_list.append({
                     "sponsor_id": r.sponsor_id,
@@ -454,12 +426,12 @@ class BigQueryDataService:
                     "parent_ids": parent_ids,
                     "parent_names": parent_names,
                     "parents": parents_struct,
-                    "is_event": is_evt,
-                    "entity_type": ent_type,
-                    "legal_name": getattr(r, "legal_name", None) or "",
-                    "sub_industry": getattr(r, "sub_industry", None) or "",
-                    "verification_status": getattr(r, "verification_status", None) or "VERIFIED",
-                    "supporting_evidence": getattr(r, "supporting_evidence", None) or "",
+                    "is_event": False,
+                    "entity_type": "COMPANY",
+                    "legal_name": "",
+                    "sub_industry": "",
+                    "verification_status": "VERIFIED",
+                    "supporting_evidence": "",
                     "updated_at": str(getattr(r, "updated_at", None) or ""),
                 })
             self._dict_cache = dict_list
@@ -1377,18 +1349,18 @@ class BigQueryDataService:
                 d.sponsor_id,
                 d.true_name,
                 d.primary_industry,
-                COALESCE(NULLIF(TRIM(d.entity_type), ''), 'COMPANY') AS entity_type,
-                (d.entity_type = 'EVENT') AS is_event,
-                NULLIF(TRIM(d.legal_name), '') AS legal_name,
-                NULLIF(TRIM(d.sub_industry), '') AS sub_industry,
-                NULLIF(TRIM(d.subsumed_under_id), '') AS subsumed_under_id,
+                'COMPANY' AS entity_type,
+                FALSE AS is_event,
+                CAST(NULL AS STRING) AS legal_name,
+                CAST(NULL AS STRING) AS sub_industry,
+                NULLIF(TRIM(d.parent_sponsor_id), '') AS subsumed_under_id,
                 p.sponsor_id AS parent_sponsor_id,
                 NULLIF(TRIM(p.true_name), '') AS parent_sponsor_name,
                 NULLIF(TRIM(p.primary_industry), '') AS parent_primary_industry,
-                IFNULL(d.parent_ids, CAST([] AS ARRAY<STRING>)) AS parent_ids
+                IF(d.parent_sponsor_id IS NOT NULL AND TRIM(d.parent_sponsor_id) != '', [d.parent_sponsor_id], CAST([] AS ARRAY<STRING>)) AS parent_ids
             FROM {DICTIONARY_TABLE} d
             LEFT JOIN {DICTIONARY_TABLE} p
-              ON NULLIF(TRIM(d.subsumed_under_id), '') = p.sponsor_id
+              ON NULLIF(TRIM(d.parent_sponsor_id), '') = p.sponsor_id
              AND p.sponsor_id != d.sponsor_id
             WHERE {dict_match_clause}
             LIMIT 1
@@ -1399,10 +1371,9 @@ class BigQueryDataService:
                 p.true_name,
                 p.primary_industry,
                 'OWNED_BY' AS relationship_type,
-                COALESCE(NULLIF(TRIM(p.verification_status), ''), 'VERIFIED') AS verification_status
+                'VERIFIED' AS verification_status
             FROM target_dict td
-            CROSS JOIN UNNEST(td.parent_ids) AS pid
-            JOIN {DICTIONARY_TABLE} p ON pid = p.sponsor_id
+            JOIN {DICTIONARY_TABLE} p ON td.parent_sponsor_id = p.sponsor_id
             WHERE p.sponsor_id != td.sponsor_id
             ORDER BY p.true_name ASC
         ),
@@ -1414,10 +1385,7 @@ class BigQueryDataService:
             FROM {DICTIONARY_TABLE} c
             JOIN target_dict td ON TRUE
             WHERE c.sponsor_id != td.sponsor_id
-              AND (
-                td.sponsor_id IN UNNEST(c.parent_ids)
-                OR NULLIF(TRIM(c.subsumed_under_id), '') = td.sponsor_id
-              )
+              AND NULLIF(TRIM(c.parent_sponsor_id), '') = td.sponsor_id
             ORDER BY c.true_name ASC
         ),
         member_breakdown AS (
@@ -3762,12 +3730,12 @@ class BigQueryDataService:
         if child_sp_id and clean_parent_id == child_sp_id:
             raise ValueError(f"Sponsor '{child_sp_id}' cannot be assigned as its own parent.")
 
-        sql = f"SELECT sponsor_id, true_name, subsumed_under_id FROM {DICTIONARY_TABLE}"
+        sql = f"SELECT sponsor_id, true_name, parent_sponsor_id FROM {DICTIONARY_TABLE}"
         rows = list(self.client.query(sql).result())
         dict_nodes = {
             str(r.sponsor_id).strip(): {
                 "true_name": r.true_name,
-                "subsumed_under_id": (str(r.subsumed_under_id).strip() if getattr(r, "subsumed_under_id", None) else ""),
+                "parent_sponsor_id": (str(r.parent_sponsor_id).strip() if getattr(r, "parent_sponsor_id", None) else ""),
             }
             for r in rows
             if getattr(r, "sponsor_id", None)
@@ -3785,7 +3753,7 @@ class BigQueryDataService:
                 )
             visited.add(cur)
             node = dict_nodes.get(cur)
-            cur = node["subsumed_under_id"] if node else ""
+            cur = node["parent_sponsor_id"] if node else ""
             steps += 1
 
         return clean_parent_id, dict_nodes[clean_parent_id]["true_name"]
@@ -3803,7 +3771,7 @@ class BigQueryDataService:
 
         if clear_parent:
             if existing_clean:
-                clr_sql = f"UPDATE {DICTIONARY_TABLE} SET subsumed_under_id = CAST(NULL AS STRING) WHERE sponsor_id = @sp_id"
+                clr_sql = f"UPDATE {DICTIONARY_TABLE} SET parent_sponsor_id = CAST(NULL AS STRING), updated_at = CURRENT_TIMESTAMP() WHERE sponsor_id = @sp_id"
                 clr_cfg = bigquery.QueryJobConfig(query_parameters=[
                     bigquery.ScalarQueryParameter("sp_id", "STRING", child_sp_id)
                 ])
@@ -3814,7 +3782,7 @@ class BigQueryDataService:
         if clean_parent_id:
             validated_pid, validated_pname = self._validate_hierarchy_assignment(child_sp_id, clean_parent_id)
             if existing_clean != validated_pid:
-                hier_sql = f"UPDATE {DICTIONARY_TABLE} SET subsumed_under_id = @parent_id WHERE sponsor_id = @sp_id"
+                hier_sql = f"UPDATE {DICTIONARY_TABLE} SET parent_sponsor_id = @parent_id, updated_at = CURRENT_TIMESTAMP() WHERE sponsor_id = @sp_id"
                 hier_cfg = bigquery.QueryJobConfig(query_parameters=[
                     bigquery.ScalarQueryParameter("parent_id", "STRING", validated_pid),
                     bigquery.ScalarQueryParameter("sp_id", "STRING", child_sp_id),
@@ -3886,14 +3854,13 @@ class BigQueryDataService:
         if not parent_specs:
             return []
 
-        nodes_sql = f"SELECT sponsor_id, true_name, primary_industry, subsumed_under_id, parent_ids FROM {DICTIONARY_TABLE}"
+        nodes_sql = f"SELECT sponsor_id, true_name, primary_industry, parent_sponsor_id FROM {DICTIONARY_TABLE}"
         node_rows = list(self.client.query(nodes_sql).result())
         dict_nodes = {
             str(r.sponsor_id).strip(): {
                 "true_name": (r.true_name or "").strip(),
                 "primary_industry": (r.primary_industry or "").strip(),
-                "subsumed_under_id": (str(getattr(r, "subsumed_under_id", "") or "").strip()),
-                "parent_ids": list(getattr(r, "parent_ids", None) or []),
+                "parent_sponsor_id": (str(getattr(r, "parent_sponsor_id", "") or "").strip()),
             }
             for r in node_rows
             if getattr(r, "sponsor_id", None)
@@ -3901,13 +3868,9 @@ class BigQueryDataService:
 
         adj_parents: Dict[str, set] = {}
         for cid, node in dict_nodes.items():
-            for pid in node.get("parent_ids", []):
-                clean_pid = str(pid or "").strip()
-                if clean_pid and clean_pid != cid:
-                    adj_parents.setdefault(cid, set()).add(clean_pid)
-            sub_pid = node.get("subsumed_under_id")
-            if sub_pid and sub_pid != cid and sub_pid in dict_nodes and cid not in adj_parents:
-                adj_parents.setdefault(cid, set()).add(sub_pid)
+            pid = node.get("parent_sponsor_id")
+            if pid and pid != cid and pid in dict_nodes:
+                adj_parents.setdefault(cid, set()).add(pid)
 
         validated: List[Dict[str, Any]] = []
         seen = set()
@@ -3959,22 +3922,12 @@ class BigQueryDataService:
         default_rel_type: Optional[str] = None,
         actor: str = "dictionary_user",
     ) -> List[Dict[str, Any]]:
-        """Replace direct parents for child_sponsor_id atomically and sync legacy subsumed_under_id."""
+        """Replace direct parents for child_sponsor_id atomically."""
         clean_child = str(child_sponsor_id or "").strip()
         if not clean_child:
             raise ValueError("child_sponsor_id is required.")
 
-        # Determine default rel type if not provided
-        if not default_rel_type:
-            chk_sql = f"SELECT (entity_type = 'EVENT') AS is_event FROM {DICTIONARY_TABLE} WHERE sponsor_id = @cid LIMIT 1"
-            chk_rows = list(self.client.query(chk_sql, job_config=bigquery.QueryJobConfig(query_parameters=[
-                bigquery.ScalarQueryParameter("cid", "STRING", clean_child)
-            ])).result())
-            if not chk_rows:
-                raise ValueError(f"Sponsor entity '{clean_child}' was not found in the Core Dictionary.")
-            default_rel_type = "ORGANISED_BY" if getattr(chk_rows[0], "is_event", False) is True else "OWNED_BY"
-
-        specs = self._normalize_parent_specs(parent_ids=parent_ids, parents=parents, default_rel_type=default_rel_type)
+        specs = self._normalize_parent_specs(parent_ids=parent_ids, parents=parents, default_rel_type=default_rel_type or "OWNED_BY")
         validated = self._validate_direct_parents(clean_child, specs)
 
         parent_id_list = [p["parent_sponsor_id"] for p in validated]
@@ -3983,14 +3936,12 @@ class BigQueryDataService:
         upd_sql = f"""
         UPDATE {DICTIONARY_TABLE}
         SET
-          parent_ids = @parent_ids,
-          subsumed_under_id = @first_pid,
+          parent_sponsor_id = @first_pid,
           updated_at = CURRENT_TIMESTAMP()
         WHERE sponsor_id = @child_id;
         """
         cfg = bigquery.QueryJobConfig(query_parameters=[
             bigquery.ScalarQueryParameter("child_id", "STRING", clean_child),
-            bigquery.ArrayQueryParameter("parent_ids", "STRING", parent_id_list),
             bigquery.ScalarQueryParameter("first_pid", "STRING", first_pid),
         ])
         self.client.query(upd_sql, job_config=cfg).result()
@@ -3999,7 +3950,7 @@ class BigQueryDataService:
         self._log_resolution_audit(
             event_type="PARENTS_UPDATED",
             sponsor_id=clean_child,
-            details={"parent_ids": [p["parent_sponsor_id"] for p in validated]},
+            details={"parent_sponsor_id": first_pid},
             actor=actor,
         )
         return validated
@@ -4021,17 +3972,17 @@ class BigQueryDataService:
         if clean_child == clean_parent:
             raise ValueError(f"Sponsor '{clean_child}' cannot be assigned as its own parent.")
 
-        chk_sql = f"SELECT (entity_type = 'EVENT') AS is_event, parent_ids FROM {DICTIONARY_TABLE} WHERE sponsor_id = @cid LIMIT 1"
+        chk_sql = f"SELECT parent_sponsor_id FROM {DICTIONARY_TABLE} WHERE sponsor_id = @cid LIMIT 1"
         chk_rows = list(self.client.query(chk_sql, job_config=bigquery.QueryJobConfig(query_parameters=[
             bigquery.ScalarQueryParameter("cid", "STRING", clean_child)
         ])).result())
         if not chk_rows:
             raise ValueError(f"Sponsor entity '{clean_child}' was not found in the Core Dictionary.")
-        existing_pids = list(getattr(chk_rows[0], "parent_ids", None) or [])
-        if any(str(p).strip() == clean_parent for p in existing_pids):
+        existing_pid = str(getattr(chk_rows[0], "parent_sponsor_id", None) or "").strip()
+        if existing_pid == clean_parent:
             raise ValueError(f"Parent '{clean_parent}' is already linked to sponsor '{clean_child}'.")
 
-        default_rel = "ORGANISED_BY" if getattr(chk_rows[0], "is_event", False) is True else "OWNED_BY"
+        default_rel = "OWNED_BY"
 
         spec = self._normalize_parent_specs(
             parents=[{
@@ -4044,19 +3995,16 @@ class BigQueryDataService:
         )
         validated_new = self._validate_direct_parents(clean_child, spec)[0]
 
-        updated_pids = existing_pids + [validated_new["parent_sponsor_id"]]
         upd_sql = f"""
         UPDATE {DICTIONARY_TABLE}
         SET
-          parent_ids = @pids,
-          subsumed_under_id = COALESCE(NULLIF(TRIM(subsumed_under_id), ''), @pid),
+          parent_sponsor_id = @pid,
           updated_at = CURRENT_TIMESTAMP()
         WHERE sponsor_id = @cid;
         """
         cfg = bigquery.QueryJobConfig(query_parameters=[
             bigquery.ScalarQueryParameter("cid", "STRING", clean_child),
             bigquery.ScalarQueryParameter("pid", "STRING", validated_new["parent_sponsor_id"]),
-            bigquery.ArrayQueryParameter("pids", "STRING", updated_pids),
         ])
         self.client.query(upd_sql, job_config=cfg).result()
         self.invalidate_dictionary_cache()
@@ -4083,37 +4031,33 @@ class BigQueryDataService:
         if not clean_child or not clean_parent:
             raise ValueError("Both child_sponsor_id and parent_sponsor_id are required.")
 
-        chk_sql = f"SELECT parent_ids FROM {DICTIONARY_TABLE} WHERE sponsor_id = @cid LIMIT 1"
+        chk_sql = f"SELECT parent_sponsor_id FROM {DICTIONARY_TABLE} WHERE sponsor_id = @cid LIMIT 1"
         chk_rows = list(self.client.query(chk_sql, job_config=bigquery.QueryJobConfig(query_parameters=[
             bigquery.ScalarQueryParameter("cid", "STRING", clean_child)
         ])).result())
         if not chk_rows:
             return []
-        cur_pids = [p for p in (getattr(chk_rows[0], "parent_ids", None) or []) if p != clean_parent]
-        first_pid = cur_pids[0] if cur_pids else None
-
-        upd_sql = f"""
-        UPDATE {DICTIONARY_TABLE}
-        SET
-          parent_ids = @pids,
-          subsumed_under_id = @first_pid,
-          updated_at = CURRENT_TIMESTAMP()
-        WHERE sponsor_id = @cid;
-        """
-        cfg = bigquery.QueryJobConfig(query_parameters=[
-            bigquery.ScalarQueryParameter("cid", "STRING", clean_child),
-            bigquery.ScalarQueryParameter("first_pid", "STRING", first_pid),
-            bigquery.ArrayQueryParameter("pids", "STRING", cur_pids),
-        ])
-        self.client.query(upd_sql, job_config=cfg).result()
-        self.invalidate_dictionary_cache()
-        self.bump_data_version()
-        self._log_resolution_audit(
-            event_type="PARENT_REMOVED",
-            sponsor_id=clean_child,
-            details={"removed_parent_id": clean_parent},
-            actor=actor,
-        )
+        cur_pid = str(getattr(chk_rows[0], "parent_sponsor_id", None) or "").strip()
+        if cur_pid == clean_parent:
+            upd_sql = f"""
+            UPDATE {DICTIONARY_TABLE}
+            SET
+              parent_sponsor_id = CAST(NULL AS STRING),
+              updated_at = CURRENT_TIMESTAMP()
+            WHERE sponsor_id = @cid;
+            """
+            cfg = bigquery.QueryJobConfig(query_parameters=[
+                bigquery.ScalarQueryParameter("cid", "STRING", clean_child),
+            ])
+            self.client.query(upd_sql, job_config=cfg).result()
+            self.invalidate_dictionary_cache()
+            self.bump_data_version()
+            self._log_resolution_audit(
+                event_type="PARENT_REMOVED",
+                sponsor_id=clean_child,
+                details={"removed_parent_id": clean_parent},
+                actor=actor,
+            )
         entries = self.get_dictionary_entries()
         ent = next((e for e in entries if e["sponsor_id"] == clean_child), None)
         return list(ent.get("parents", [])) if ent else []
@@ -4459,17 +4403,8 @@ class BigQueryDataService:
                 ])
                 self.client.query(upd_sql, job_config=upd_cfg).result()
 
-            if should_set_event:
-                evt_sql = f"""
-                UPDATE {DICTIONARY_TABLE}
-                SET entity_type = IF(@is_event = TRUE, 'EVENT', 'COMPANY')
-                WHERE sponsor_id = @sp_id AND (entity_type IS NULL OR entity_type = 'COMPANY')
-                """
-                evt_cfg = bigquery.QueryJobConfig(query_parameters=[
-                    bigquery.ScalarQueryParameter("is_event", "BOOL", is_event),
-                    bigquery.ScalarQueryParameter("sp_id", "STRING", sp_id),
-                ])
-                self.client.query(evt_sql, job_config=evt_cfg).result()
+            # is_event / entity_type removed from dictionary schema (derived or constant)
+            pass
 
             self.invalidate_dictionary_cache()
             auto_res = (
@@ -4563,17 +4498,11 @@ class BigQueryDataService:
             bigquery.ScalarQueryParameter("ind", "STRING", industry or "Others"),
             bigquery.ArrayQueryParameter("aliases", "STRING", clean_aliases_only),
             bigquery.ScalarQueryParameter("parent_id", "STRING", first_pid),
-            bigquery.ArrayQueryParameter("parent_ids", "STRING", new_pids),
-            bigquery.ScalarQueryParameter("entity_type", "STRING", eff_entity_type),
-            bigquery.ScalarQueryParameter("legal_name", "STRING", clean_legal_name),
-            bigquery.ScalarQueryParameter("sub_industry", "STRING", clean_sub_industry),
-            bigquery.ScalarQueryParameter("ver_status", "STRING", eff_ver_status),
-            bigquery.ScalarQueryParameter("supporting_evidence", "STRING", clean_evidence),
         ]
 
         # Check if sponsor already exists
         check_sql = f"""
-        SELECT sponsor_id, true_name, primary_industry, aliases, subsumed_under_id, (entity_type = 'EVENT') AS is_event
+        SELECT sponsor_id, true_name, primary_industry, aliases, parent_sponsor_id
         FROM {DICTIONARY_TABLE}
         WHERE LOWER(TRIM(true_name)) = LOWER(@clean_name)
         LIMIT 1
@@ -4589,8 +4518,8 @@ class BigQueryDataService:
             assigned_id = self._allocate_next_sponsor_id()
             ins_sql = f"""
             INSERT INTO {DICTIONARY_TABLE}
-            (sponsor_id, true_name, primary_industry, aliases, subsumed_under_id, parent_ids, entity_type, legal_name, sub_industry, verification_status, supporting_evidence, updated_at)
-            VALUES (@assigned_id, @tname, @ind, @aliases, @parent_id, @parent_ids, @entity_type, NULLIF(@legal_name, ''), NULLIF(@sub_industry, ''), @ver_status, NULLIF(@supporting_evidence, ''), CURRENT_TIMESTAMP());
+            (sponsor_id, true_name, primary_industry, aliases, parent_sponsor_id, updated_at)
+            VALUES (@assigned_id, @tname, @ind, @aliases, @parent_id, CURRENT_TIMESTAMP());
             """
             ins_query_params.append(bigquery.ScalarQueryParameter("assigned_id", "STRING", assigned_id))
             ins_config = bigquery.QueryJobConfig(query_parameters=ins_query_params)
@@ -4599,7 +4528,7 @@ class BigQueryDataService:
             was_existing = False
 
         post_sql = f"""
-        SELECT sponsor_id, true_name, primary_industry, aliases, subsumed_under_id, (entity_type = 'EVENT') AS is_event
+        SELECT sponsor_id, true_name, primary_industry, aliases, parent_sponsor_id
         FROM {DICTIONARY_TABLE}
         WHERE LOWER(TRIM(true_name)) = LOWER(@clean_name)
         LIMIT 1
@@ -4609,12 +4538,12 @@ class BigQueryDataService:
             canonical_sp_id = post_rows[0].sponsor_id
             canonical_ind = post_rows[0].primary_industry
             canonical_aliases = list(post_rows[0].aliases or [])
-            canonical_is_event = post_rows[0].is_event
-            canonical_parent_id = getattr(post_rows[0], "subsumed_under_id", None)
+            canonical_is_event = False
+            canonical_parent_id = getattr(post_rows[0], "parent_sponsor_id", None)
         else:
             canonical_ind = industry
             canonical_aliases = clean_aliases_only
-            canonical_is_event = eff_new_is_event
+            canonical_is_event = False
             canonical_parent_id = validated_new_parent_id
 
         if was_existing and canonical_sp_id and (parent_ids is not None or parents is not None):
@@ -5429,11 +5358,6 @@ class BigQueryDataService:
           true_name = @tname,
           primary_industry = @ind,
           aliases = @aliases,
-          entity_type = @entity_type,
-          legal_name = NULLIF(@legal_name, ''),
-          sub_industry = NULLIF(@sub_industry, ''),
-          verification_status = @ver_status,
-          supporting_evidence = NULLIF(@supporting_evidence, ''),
           updated_at = CURRENT_TIMESTAMP()
         WHERE sponsor_id = @sp_id
         """
@@ -5442,11 +5366,6 @@ class BigQueryDataService:
             bigquery.ScalarQueryParameter("tname", "STRING", new_true_name),
             bigquery.ScalarQueryParameter("ind", "STRING", new_industry or "Unclassified"),
             bigquery.ArrayQueryParameter("aliases", "STRING", clean_aliases),
-            bigquery.ScalarQueryParameter("entity_type", "STRING", eff_entity_type),
-            bigquery.ScalarQueryParameter("legal_name", "STRING", new_legal_name),
-            bigquery.ScalarQueryParameter("sub_industry", "STRING", new_sub_industry),
-            bigquery.ScalarQueryParameter("ver_status", "STRING", eff_ver_status),
-            bigquery.ScalarQueryParameter("supporting_evidence", "STRING", new_evidence),
         ])
         self.client.query(upd_sql, job_config=upd_cfg).result()
 
@@ -5587,19 +5506,12 @@ class BigQueryDataService:
           final_industry = COALESCE(NULLIF(NULLIF(TRIM(@target_ind), ''), 'Unclassified'), final_industry)
         WHERE resolved_sponsor_id IN UNNEST(@source_ids);
 
-        -- Re-point parent_ids on any dictionary child referencing merged source_ids
+        -- Re-point parent_sponsor_id on any dictionary child referencing merged source_ids
         UPDATE {DICTIONARY_TABLE}
         SET
-          parent_ids = ARRAY(
-            SELECT DISTINCT IF(pid IN UNNEST(@source_ids), @target_id, pid)
-            FROM UNNEST(parent_ids) AS pid
-            WHERE pid != sponsor_id
-          ),
-          subsumed_under_id = IF(subsumed_under_id IN UNNEST(@source_ids), @target_id, subsumed_under_id),
+          parent_sponsor_id = @target_id,
           updated_at = CURRENT_TIMESTAMP()
-        WHERE EXISTS (
-          SELECT 1 FROM UNNEST(parent_ids) AS pid WHERE pid IN UNNEST(@source_ids)
-        ) OR subsumed_under_id IN UNNEST(@source_ids);
+        WHERE parent_sponsor_id IN UNNEST(@source_ids);
 
         DELETE FROM {DICTIONARY_TABLE}
         WHERE sponsor_id IN UNNEST(@source_ids);
@@ -5684,10 +5596,9 @@ class BigQueryDataService:
 
             UPDATE {DICTIONARY_TABLE}
             SET
-              parent_ids = ARRAY(SELECT pid FROM UNNEST(parent_ids) AS pid WHERE pid != @sp_id),
-              subsumed_under_id = IF(subsumed_under_id = @sp_id, CAST(NULL AS STRING), subsumed_under_id),
+              parent_sponsor_id = CAST(NULL AS STRING),
               updated_at = CURRENT_TIMESTAMP()
-            WHERE @sp_id IN UNNEST(parent_ids) OR subsumed_under_id = @sp_id;
+            WHERE parent_sponsor_id = @sp_id;
 
             DELETE FROM {DICTIONARY_TABLE}
             WHERE sponsor_id = @sp_id;
@@ -5715,10 +5626,9 @@ class BigQueryDataService:
 
             UPDATE {DICTIONARY_TABLE}
             SET
-              parent_ids = ARRAY(SELECT pid FROM UNNEST(parent_ids) AS pid WHERE pid != @sp_id),
-              subsumed_under_id = IF(subsumed_under_id = @sp_id, CAST(NULL AS STRING), subsumed_under_id),
+              parent_sponsor_id = CAST(NULL AS STRING),
               updated_at = CURRENT_TIMESTAMP()
-            WHERE @sp_id IN UNNEST(parent_ids) OR subsumed_under_id = @sp_id;
+            WHERE parent_sponsor_id = @sp_id;
 
             DELETE FROM {DICTIONARY_TABLE}
             WHERE sponsor_id = @sp_id;

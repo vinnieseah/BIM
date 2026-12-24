@@ -1,12 +1,11 @@
 """
 BIM V3.0 Unified Sponsor Classifier.
 
-Implements the authoritative 5-tier sponsor matching and industry classification pipeline:
-- Tier 1: Safe Exact Match against branded_content.dictionary
-- Tier 2: Candidate Stripped Single Match (stripping corporate/country legal affixes)
-- Tier 3: RapidFuzz Candidate Match (token_sort_ratio score >= 85% + context grounding)
-- Tier 4: Grounded AI New Entity (Gemini 2.5 Flash fallback)
-- Tier 5: Requires HITL Review (routed to 'Resolve')
+Implements the authoritative 4-tier sponsor matching and industry classification pipeline:
+- Tier 1: Safe Exact Match (canonical true_name or aliases from branded_content.dictionary)
+- Tier 2: Deterministic Normalization & Guarded Fuzzy Match (corporate/country legal suffix stripping + RapidFuzz score >= 92% with ambiguity guards)
+- Tier 3: Gemini 3.5 Flash Contextual Verification (gemini-3.5-flash AI classification & contextual grounding)
+- Tier 4: Analyst Review Queue (routed to 'Resolve' for HITL review)
 """
 from __future__ import annotations
 
@@ -240,18 +239,65 @@ def verify_candidate_match(
     context_text: str = "",
     title: str = "",
 ) -> Optional[Dict[str, Any]]:
-    """Verifies whether a fuzzy candidate matches the sponsor in context."""
+    """Verifies whether a fuzzy candidate matches the sponsor in context using Gemini 3.5 Flash."""
     if not candidates:
         return None
     top = candidates[0]
-    if top.get("retrieval_score", 0) >= 92.0:
-        return {
-            "sponsor_id": top["sponsor_id"],
-            "true_name": top["true_name"],
-            "primary_industry": top["primary_industry"],
-            "confidence": 0.92,
-            "reasoning": f"High string similarity ({top['retrieval_score']:.1f}%)",
-        }
+    client = get_genai_client()
+    if not client:
+        return None
+
+    cand_list = "\n".join(f"- {c['true_name']} (Industry: {c.get('primary_industry')})" for c in candidates[:3])
+    prompt = f"""You are an authoritative Singapore advertising intelligence analyst verifying an advertiser match.
+Raw Extracted Sponsor: {raw_sponsor}
+Article Title: {title}
+Context Excerpt: {context_text[:500] if context_text else 'N/A'}
+
+Candidate Dictionary Sponsors:
+{cand_list}
+
+Does '{raw_sponsor}' in this context refer to one of the candidate sponsors listed above?
+Return JSON only:
+{{
+  "matched": true,
+  "matched_sponsor_name": "{top['true_name']}",
+  "confidence": 0.92,
+  "reasoning": "Brief explanation"
+}}
+If none match, return {{"matched": false, "reasoning": "Explanation"}}
+"""
+    try:
+        from google.genai import types
+
+        resp = client.models.generate_content(
+            model=config.GEMINI_MODEL,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                temperature=0.0,
+                response_mime_type="application/json",
+            ),
+        )
+        parsed = json.loads(resp.text)
+        if parsed.get("matched"):
+            matched_name = (parsed.get("matched_sponsor_name") or "").lower().strip()
+            for c in candidates:
+                if c["true_name"].lower().strip() == matched_name:
+                    return {
+                        "sponsor_id": c["sponsor_id"],
+                        "true_name": c["true_name"],
+                        "primary_industry": c["primary_industry"],
+                        "confidence": float(parsed.get("confidence") or 0.90),
+                        "reasoning": parsed.get("reasoning", ""),
+                    }
+            return {
+                "sponsor_id": top["sponsor_id"],
+                "true_name": top["true_name"],
+                "primary_industry": top["primary_industry"],
+                "confidence": float(parsed.get("confidence") or 0.90),
+                "reasoning": parsed.get("reasoning", ""),
+            }
+    except Exception as e:
+        logger.warning(f"Contextual candidate verification failed for '{raw_sponsor}': {e}")
     return None
 
 
@@ -403,7 +449,12 @@ def classify_sponsor(
     content_text: str = "",
     ai_fallback: bool = True,
 ) -> Dict[str, Any]:
-    """Classifies a single raw sponsor string through the 5-tier pipeline."""
+    """Classifies a single raw sponsor string through the 4-tier pipeline:
+    - Tier 1: Safe Exact Match (canonical true_name or aliases)
+    - Tier 2: Deterministic Normalization & Guarded Fuzzy Match (threshold >= 92%)
+    - Tier 3: Gemini 3.5 Flash Contextual Verification (gemini-3.5-flash)
+    - Tier 4: Analyst Review Queue ('Resolve')
+    """
     raw_clean = str(raw_sponsor or "").strip()
     if not raw_clean:
         return {
@@ -412,11 +463,11 @@ def classify_sponsor(
             "final_industry": None,
             "confidence_score": 0.0,
             "review_flag": "Resolve",
-            "method": "Missing Sponsor",
+            "method": "Tier 4: Missing Sponsor",
             "grounding_evidence": None,
         }
 
-    # Tier 1: Safe Exact Match
+    # Tier 1: Safe Exact Match on canonical true_name or alias
     k_exact = clean_safe_exact(raw_clean)
     if k_exact in dictionary.exact_index:
         sids = dictionary.exact_index[k_exact]
@@ -433,7 +484,7 @@ def classify_sponsor(
                 "grounding_evidence": f"Exact dictionary match on key '{k_exact}'",
             }
         else:
-            # Ambiguous exact alias: route to Resolve
+            # Ambiguous exact alias: route to Tier 4 Resolve
             sponsor_names = [dictionary.sponsors[s]["true_name"] for s in sids if s in dictionary.sponsors]
             return {
                 "resolved_sponsor_id": None,
@@ -445,7 +496,8 @@ def classify_sponsor(
                 "grounding_evidence": f"Exact alias '{k_exact}' is ambiguous between multiple sponsors: {', '.join(sponsor_names)}",
             }
 
-    # Tier 2: Candidate Stripped Single Match
+    # Tier 2: Deterministic Normalization & Guarded Fuzzy Match (threshold >= 92%)
+    # Step 2a: Deterministic Normalization Match (stripping corporate & country suffixes)
     k_strip = strip_corp_and_country(raw_clean)
     if k_strip and len(k_strip) >= 3 and k_strip in dictionary.stripped_index:
         sids = dictionary.stripped_index[k_strip]
@@ -458,19 +510,19 @@ def classify_sponsor(
                 "final_industry": sp["primary_industry"],
                 "confidence_score": 0.95,
                 "review_flag": "No Review",
-                "method": "Tier 2: Candidate Stripped Single Match",
+                "method": "Tier 2: Deterministic Normalization Match",
                 "grounding_evidence": f"Stripped single candidate match on key '{k_strip}'",
             }
 
-    # Tier 3: RapidFuzz Candidate Match (score >= 85% + context grounding)
-    if ai_fallback and dictionary.candidate_pool:
+    # Step 2b: Guarded Fuzzy Match (RapidFuzz token_sort_ratio threshold >= 92.0% with ambiguity guard)
+    if dictionary.candidate_pool:
         keys = [cp[0] for cp in dictionary.candidate_pool]
         best_matches = process.extract(
             k_exact,
             keys,
             scorer=fuzz.token_sort_ratio,
             limit=3,
-            score_cutoff=85.0,
+            score_cutoff=80.0,
         )
         if best_matches:
             candidates: List[Dict[str, Any]] = []
@@ -491,66 +543,90 @@ def classify_sponsor(
             if len(candidates) >= 2:
                 top_score = candidates[0]["retrieval_score"]
                 second_score = candidates[1]["retrieval_score"]
-                # If top two candidates are within 4% score and have different sponsor IDs
                 if (top_score - second_score) <= 4.0 and candidates[0]["sponsor_id"] != candidates[1]["sponsor_id"]:
                     is_ambiguous = True
-                    logger.info(
-                        f"Fuzzy match ambiguity detected for '{raw_clean}': "
-                        f"{candidates[0]['true_name']} ({top_score:.1f}%) vs "
-                        f"{candidates[1]['true_name']} ({second_score:.1f}%)"
-                    )
 
-            verified = verify_candidate_match(
-                raw_sponsor=raw_clean,
-                candidates=candidates,
-                context_text=content_text,
-                title=title,
-            )
-            if verified and verified.get("sponsor_id") and not is_ambiguous:
-                conf = float(verified.get("confidence") or 0.90)
+            # If top candidate score is >= 92.0% and unambiguous: auto-resolve via Tier 2
+            if not is_ambiguous and candidates and candidates[0]["retrieval_score"] >= 92.0:
+                top = candidates[0]
+                conf = round(float(top["retrieval_score"]) / 100.0, 2)
                 return {
-                    "resolved_sponsor_id": verified["sponsor_id"],
-                    "normalized_sponsor": verified["true_name"],
-                    "final_industry": verified["primary_industry"],
-                    "confidence_score": round(conf, 2),
-                    "review_flag": "No Review" if conf >= 0.85 else "Resolve",
-                    "method": "Tier 3: RapidFuzz Candidate Match",
-                    "grounding_evidence": f"Fuzz score verified '{raw_clean}' -> '{verified['true_name']}': {verified.get('reasoning')}",
+                    "resolved_sponsor_id": top["sponsor_id"],
+                    "normalized_sponsor": top["true_name"],
+                    "final_industry": top["primary_industry"],
+                    "confidence_score": conf,
+                    "review_flag": "No Review",
+                    "method": "Tier 2: Guarded Fuzzy Match",
+                    "grounding_evidence": f"Guarded fuzzy match on '{raw_clean}' -> '{top['true_name']}' (score {top['retrieval_score']:.1f}%)",
                 }
-            elif is_ambiguous:
-                # Ambiguous fuzzy candidates: route to Resolve review queue
+            elif is_ambiguous and candidates and candidates[0]["retrieval_score"] >= 92.0:
                 return {
                     "resolved_sponsor_id": None,
                     "normalized_sponsor": raw_clean,
                     "final_industry": candidates[0]["primary_industry"],
                     "confidence_score": 0.65,
                     "review_flag": "Resolve",
-                    "method": "Tier 3: Ambiguous Fuzzy Candidates",
+                    "method": "Tier 2: Ambiguous Fuzzy Candidates",
                     "grounding_evidence": f"Ambiguous between '{candidates[0]['true_name']}' ({candidates[0]['retrieval_score']:.1f}%) and '{candidates[1]['true_name']}' ({candidates[1]['retrieval_score']:.1f}%)",
                 }
 
-    # Tier 4: Gemini 2.5 Flash Fallback
+            # If candidates in range [80.0%, 92.0%), invoke Tier 3 contextual verification
+            if ai_fallback and candidates:
+                verified = verify_candidate_match(
+                    raw_sponsor=raw_clean,
+                    candidates=candidates,
+                    context_text=content_text,
+                    title=title,
+                )
+                if verified and verified.get("sponsor_id") and not is_ambiguous:
+                    conf = float(verified.get("confidence") or 0.90)
+                    return {
+                        "resolved_sponsor_id": verified["sponsor_id"],
+                        "normalized_sponsor": verified["true_name"],
+                        "final_industry": verified["primary_industry"],
+                        "confidence_score": round(conf, 2),
+                        "review_flag": "No Review" if conf >= 0.85 else "Resolve",
+                        "method": "Tier 3: Gemini 3.5 Flash Contextual Verification",
+                        "grounding_evidence": f"Contextual verification '{raw_clean}' -> '{verified['true_name']}': {verified.get('reasoning')}",
+                    }
+
+    # Tier 3: Gemini 3.5 Flash Contextual Verification (Brand Discovery & Industry Classification)
     if ai_fallback:
         ai_res = classify_new_brand(raw_clean, context_text=content_text, title=title)
         if ai_res.get("primary_industry"):
+            canon_name = ai_res.get("brand_name") or raw_clean
+            k_canon = clean_safe_exact(canon_name)
+            if k_canon in dictionary.exact_index and len(dictionary.exact_index[k_canon]) == 1:
+                sid = dictionary.exact_index[k_canon][0]
+                sp = dictionary.sponsors[sid]
+                return {
+                    "resolved_sponsor_id": sid,
+                    "normalized_sponsor": sp["true_name"],
+                    "final_industry": sp["primary_industry"],
+                    "confidence_score": 0.90,
+                    "review_flag": "No Review",
+                    "method": "Tier 3: Gemini 3.5 Flash Contextual Verification",
+                    "grounding_evidence": f"Gemini contextual verification resolved '{raw_clean}' -> '{sp['true_name']}'. Evidence: {ai_res.get('grounding_evidence')}",
+                }
+
             return {
                 "resolved_sponsor_id": None,
-                "normalized_sponsor": ai_res.get("brand_name") or raw_clean,
+                "normalized_sponsor": canon_name,
                 "final_industry": ai_res.get("primary_industry"),
                 "confidence_score": float(ai_res.get("confidence") or 0.85),
                 "review_flag": "Resolve",
-                "method": "Tier 4: Grounded AI New Entity",
+                "method": "Tier 3: Gemini 3.5 Flash Contextual Verification",
                 "grounding_evidence": ai_res.get("grounding_evidence"),
             }
 
-    # Tier 5: Requires HITL Review
+    # Tier 4: Unresolved Cases Route to Analyst Review
     return {
         "resolved_sponsor_id": None,
         "normalized_sponsor": raw_clean,
         "final_industry": None,
         "confidence_score": 0.0,
         "review_flag": "Resolve",
-        "method": "Tier 5: Requires HITL Review",
+        "method": "Tier 4: Analyst Review Required",
         "grounding_evidence": "No dictionary match and AI fallback disabled or inconclusive",
     }
 
@@ -577,23 +653,9 @@ def classify_record(
     for s in raw_sponsors:
         c = clean_sponsor_name(s)
         if c:
-            if c.lower() == "gov":
-                cleaned_cand.extend(["gov.sg", "Ministry of Foreign Affairs"])
-            else:
-                cleaned_cand.append(c)
+            cleaned_cand.append(c)
 
     sponsors_to_classify = cleaned_cand
-
-    # Contextual recovery for known articles / posts
-    if not sponsors_to_classify:
-        if "marigold-how-fresh-is-your-milk" in content_url.lower() or "marigold" in title.lower():
-            sponsors_to_classify = ["MARIGOLD"]
-        elif "scamshield" in content_text.lower() or "scamshield" in title.lower():
-            sponsors_to_classify = ["ScamShield"]
-        elif "pub flood alerts" in content_text.lower() or "pub.gov.sg" in content_text.lower():
-            sponsors_to_classify = ["PUB, Singapore's National Water Agency"]
-        elif "kallang-wave-mall-cheers-2027" in content_text.lower() or "kallang-wave-mall-cheers-2027" in content_url.lower():
-            sponsors_to_classify = ["Kallang Wave Mall"]
 
     if not sponsors_to_classify:
         found_urls = re.findall(r"https?://\S+", content_text)
@@ -626,7 +688,7 @@ def classify_record(
             "final_industry": None,
             "confidence_score": 0.0,
             "review_flag": "Resolve",
-            "method": "Tier 5: Unresolved Missing Sponsor",
+            "method": "Tier 4: Unresolved Missing Sponsor",
             "processed_at": ts,
             "resolution_status": "pending",
         }]

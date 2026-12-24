@@ -38,7 +38,7 @@ def fetch_dictionary(client: Optional[bigquery.Client] = None) -> pd.DataFrame:
     """Loads authoritative sponsor dictionary from BigQuery."""
     bq = client or get_bigquery_client()
     query = f"""
-    SELECT sponsor_id, true_name, primary_industry, aliases, subsumed_under_id, entity_type, (entity_type = 'EVENT') AS is_event
+    SELECT sponsor_id, true_name, primary_industry, aliases, parent_sponsor_id
     FROM `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_DICTIONARY_TABLE}`
     """
     rows = [dict(r) for r in bq.query(query).result()]
