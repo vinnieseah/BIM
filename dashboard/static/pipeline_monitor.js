@@ -55,7 +55,7 @@
     const map = {
       scheduled: "Scheduled Weekly",
       manual_backfill: "Weekly Collection",
-      huginn_backfill_recovery: "Huginn Recovery",
+      huginn_backfill_recovery: "Website Recovery",
       manual_classifier: "Classifier Only",
       remediation: "Remediation",
       preflight_only: "Preflight Only",
@@ -325,7 +325,7 @@
         const labelMap = {
           review_routing: "Review Queue exceeds threshold",
           source_scrapers: iss.source ? `${iss.source} scraper issue` : "Source scraper alert",
-          huginn_discovery: "Huginn Discovery issue",
+          huginn_discovery: "Website Discovery issue",
           classifier: "Classifier issue",
           bigquery_ingestion: "BigQuery ingestion failure",
           apify_preflight: "Apify preflight failure",
@@ -697,7 +697,7 @@
         <button type="button" class="pm-btn pm-btn-xs" id="insp-expand-sources-btn">${showSourcesDrawer ? "Hide Table" : "Source Table"}</button>
       `;
     } else if (stage.stage_id === "huginn_discovery") {
-      displayTitle = "Huginn Discovery";
+      displayTitle = "Website Discovery";
       const runHd = (run && run.huginn_discovery) || {};
       const hd = runHd.has_telemetry ? runHd : ((monitorData && monitorData.huginn_discovery) || {});
       const hasTel = Boolean(hd.has_telemetry && (runHd.has_telemetry || (run && run.execution_type === "huginn_backfill_recovery")));

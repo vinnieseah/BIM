@@ -232,10 +232,44 @@ def cluster_campaigns_and_packages(
 
                 for pub, p_list in pub_recs.items():
                     if len(p_list) >= 2:
-                        pkg_raw = f"{pub}:{camp_id}"
-                        pkg_id = f"pkg_{hashlib.sha256(pkg_raw.encode()).hexdigest()[:12]}"
-                        for pr in p_list:
-                            pr["package_id"] = pkg_id
+                        p_list.sort(key=lambda r: str(r.get("published_at") or ""))
+                        packages: List[List[Dict[str, Any]]] = []
+                        current_pkg: List[Dict[str, Any]] = [p_list[0]]
+                        for idx in range(1, len(p_list)):
+                            cand = p_list[idx]
+                            prev = current_pkg[-1]
+                            dt_cand = _parse_dt(cand.get("published_at"))
+                            dt_prev = _parse_dt(prev.get("published_at"))
+                            cand_links = set(cand.get("linked_article_ids") or [])
+                            prev_links = set(prev.get("linked_article_ids") or [])
+                            cand_id = cand.get("record_id")
+                            prev_id = prev.get("record_id")
+                            has_link = (cand_id and cand_id in prev_links) or (prev_id and prev_id in cand_links)
+                            dt_start = _parse_dt(current_pkg[0].get("published_at"))
+                            within_3d = False
+                            if dt_cand and dt_prev:
+                                diff_consec = (dt_cand - dt_prev).total_seconds() / 86400.0
+                                diff_start = (dt_cand - dt_start).total_seconds() / 86400.0 if dt_start else 0.0
+                                if diff_consec <= 3.0 and diff_start <= 3.5:
+                                    within_3d = True
+                            if has_link or within_3d:
+                                current_pkg.append(cand)
+                            else:
+                                packages.append(current_pkg)
+                                current_pkg = [cand]
+                        if current_pkg:
+                            packages.append(current_pkg)
+
+                        for pkg in packages:
+                            if len(pkg) >= 2:
+                                earliest_pkg_dt = str(pkg[0].get("published_at") or "unknown")[:10]
+                                pkg_raw = f"{pub}:{camp_id}:{earliest_pkg_dt}"
+                                pkg_id = f"pkg_{hashlib.sha256(pkg_raw.encode()).hexdigest()[:12]}"
+                                for pr in pkg:
+                                    pr["package_id"] = pkg_id
+                            else:
+                                for pr in pkg:
+                                    pr["package_id"] = None
                     else:
                         for pr in p_list:
                             pr["package_id"] = None
@@ -287,7 +321,14 @@ def run_campaign_clustering(save: bool = True, lookback_days: Optional[int] = No
         UPDATE `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_SPONSORS_TABLE}` AS T
         SET
           campaign_id = S.campaign_id,
-          package_id = S.package_id
+          package_id = S.package_id,
+          classifications = ARRAY(
+            SELECT AS STRUCT c.* REPLACE(
+              S.campaign_id AS campaign_id,
+              S.package_id AS package_id
+            )
+            FROM UNNEST(T.classifications) AS c
+          )
         FROM UNNEST(@records) AS S
         WHERE T.record_id = S.record_id
         """

@@ -394,7 +394,7 @@
 
       const nTrig = addStageNode("trigger", "Trigger", X0, rowY, { w: 134 });
       const nPre = addStageNode("apify_preflight", "Apify Preflight", X1, rowY, { w: 134 });
-      const nHug = addStageNode("huginn_discovery", "Huginn Discovery", XHug, rowY, { w: 164 });
+      const nHug = addStageNode("huginn_discovery", "Website Discovery", XHug, rowY, { w: 164 });
       const nBq = addStageNode("bigquery_ingestion", "BigQuery Ingestion", X3, rowY, { w: 166 });
 
       if (nTrig && nPre) edges.push({ from: nTrig, to: nPre, type: nPre.status === "SKIPPED" ? "dim" : "solid" });
@@ -756,7 +756,7 @@
       const rid = r.pipeline_run_id;
       const isRunSel = rid === selectedRunId;
       const etype = r.execution_type || "unknown";
-      const tagLabel = etype === "scheduled" ? "Scheduled" : (etype === "manual_backfill" ? "Backfill" : (etype === "huginn_backfill_recovery" ? "Huginn" : (etype === "manual_classifier" ? "Classifier" : "Manual")));
+      const tagLabel = etype === "scheduled" ? "Scheduled" : (etype === "manual_backfill" ? "Backfill" : (etype === "huginn_backfill_recovery" ? "Recovery" : (etype === "manual_classifier" ? "Classifier" : "Manual")));
       const rawDur = Number(r.duration_s || 0);
       const durPct = rawDur > 0 ? Math.max(8, Math.min(100, Math.round((rawDur / maxDuration) * 100))) : 6;
       const durText = formatDuration(r.duration_s);

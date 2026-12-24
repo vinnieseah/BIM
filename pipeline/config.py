@@ -78,7 +78,7 @@ WEBSITE_PUBLISHERS: List[str] = [
     "8days",
 ]
 
-# Standard BigQuery branded_content.sponsors Table Columns (Consolidated)
+# Standard BigQuery branded_content.sponsors Table Columns (Consolidated 16 Columns)
 SPONSORS_COLUMNS: List[str] = [
     "record_id",
     "source_platform",
@@ -89,16 +89,12 @@ SPONSORS_COLUMNS: List[str] = [
     "content_text",
     "published_at",
     "sponsors_raw",
-    "media_urls",
     "scraped_at",
-    "resolved_sponsor_id",
-    "normalized_sponsor",
-    "final_industry",
-    "confidence_score",
-    "review_flag",
-    "method",
-    "resolution_status",
-    "classified_at",
+    "review_status",
+    "deleted_at",
+    "sponsorship_evidence",
+    "campaign_id",
+    "package_id",
     "classifications",
 ]
 

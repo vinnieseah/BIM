@@ -98,7 +98,7 @@ def test_build_sponsored_record():
     assert rec["record_id"].startswith("asiaone_")
     assert rec["sponsors_raw"] == ["Samsung"]  # deduplicated
     assert rec["sponsorship_status"] == "confirmed"
-    assert rec["source_platform"] == ["website"]
+    assert rec["source_platform"] == "website"
     assert rec["content_url"] == "https://www.asiaone.com/brand/sponsored-post"
 
 
@@ -173,7 +173,7 @@ def test_process_website_item():
     assert record["publisher"] == "CNA"  # Normalized to canonical name
     assert record["record_id"].startswith("cna_")
     assert record["sponsors_raw"] == ["NCS"]
-    assert record["source_platform"] == ["website"]
+    assert record["source_platform"] == "website"
     assert record["content_type"] == "article"
 
     # Out of window item should be rejected with 'outside_window'

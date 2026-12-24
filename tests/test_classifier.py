@@ -136,7 +136,7 @@ def test_campaign_and_package_clustering():
         {
             "record_id": "rec_1",
             "publisher": "Mothership",
-            "source_platform": ["website"],
+            "source_platform": "website",
             "title": "Stand to win DBS Millionaire Lucky Draw this December",
             "published_at": "2026-12-15T10:00:00Z",
             "sponsors_raw": ["DBS Bank"],
@@ -145,7 +145,7 @@ def test_campaign_and_package_clustering():
         {
             "record_id": "rec_2",
             "publisher": "Mothership",
-            "source_platform": ["telegram"],
+            "source_platform": "telegram",
             "title": "[Ad] DBS Millionaire Lucky Draw gives away $100,000",
             "published_at": "2026-12-16T12:00:00Z",
             "sponsors_raw": ["DBS Bank"],
@@ -155,7 +155,7 @@ def test_campaign_and_package_clustering():
         {
             "record_id": "rec_3",
             "publisher": "AsiaOne",
-            "source_platform": ["website"],
+            "source_platform": "website",
             "title": "DBS digital transformation expands in regional markets",
             "published_at": "2026-12-20T14:00:00Z",
             "sponsors_raw": ["DBS Bank"],
@@ -189,7 +189,7 @@ def test_campaign_flight_window_max_days_guard():
         {
             "record_id": "flight_day0",
             "publisher": "Mothership",
-            "source_platform": ["website"],
+            "source_platform": "website",
             "title": "Four Star Year End Furniture Fair",
             "published_at": "2026-11-01T10:00:00Z",
             "sponsors_raw": ["Four Star Industries"],
@@ -198,7 +198,7 @@ def test_campaign_flight_window_max_days_guard():
         {
             "record_id": "flight_day12",
             "publisher": "Mothership",
-            "source_platform": ["website"],
+            "source_platform": "website",
             "title": "Four Star Year End Furniture Fair",
             "published_at": "2026-11-13T10:00:00Z",
             "sponsors_raw": ["Four Star Industries"],
@@ -207,7 +207,7 @@ def test_campaign_flight_window_max_days_guard():
         {
             "record_id": "flight_day30",
             "publisher": "Mothership",
-            "source_platform": ["website"],
+            "source_platform": "website",
             "title": "Four Star Year End Furniture Fair",
             "published_at": "2026-12-05T10:00:00Z",
             "sponsors_raw": ["Four Star Industries"],

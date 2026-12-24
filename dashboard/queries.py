@@ -48,9 +48,9 @@ SELECT
     s.record_id,
     s.source_platform AS source_platform_raw,
     CASE
-        WHEN 'telegram' IN UNNEST(s.source_platform) THEN 'Telegram'
-        WHEN 'website' IN UNNEST(s.source_platform) THEN 'Website'
-        WHEN EXISTS(SELECT 1 FROM UNNEST(s.source_platform) p WHERE p IN ('facebook', 'instagram', 'threads', 'whatsapp', 'messenger', 'audience_network')) OR s.content_type = 'meta_ad' THEN 'Meta Ads'
+        WHEN s.source_platform = 'telegram' THEN 'Telegram'
+        WHEN s.source_platform = 'website' THEN 'Website'
+        WHEN s.source_platform IN ('facebook', 'instagram', 'threads', 'whatsapp', 'messenger', 'audience_network') OR s.content_type = 'meta_ad' THEN 'Meta Ads'
         ELSE 'Other'
     END AS dashboard_platform,
     s.content_type,
@@ -68,20 +68,20 @@ SELECT
     CAST(NULL AS TIMESTAMP) AS published_end,
     s.sponsors_raw,
     CAST([] AS ARRAY<STRUCT<related_record_id STRING, related_url STRING, platform STRING, publisher STRING, relationship_type STRING, discovery_method STRING, title STRING, discovered_at TIMESTAMP>>) AS related_content,
-    ARRAY_TO_STRING(s.media_urls, ' | ') AS media_urls,
-    ARRAY_LENGTH(s.media_urls) AS media_count,
+    CAST(NULL AS STRING) AS media_urls,
+    0 AS media_count,
     s.scraped_at,
     s.review_status,
     s.deleted_at,
     CAST(NULL AS STRING) AS deleted_by,
     CAST(NULL AS STRING) AS deletion_reason,
 
-    s.native_post_id,
+    s.record_id AS native_post_id,
     s.content_url AS native_url,
     CAST(NULL AS STRING) AS author_id,
     CAST(NULL AS STRING) AS author_name,
     s.sponsorship_evidence,
-    s.disclosure_type,
+    CAST(NULL AS STRING) AS disclosure_type,
     s.campaign_id,
     s.package_id,
 
@@ -134,14 +134,16 @@ CROSS JOIN UNNEST(
      s.classifications,
      [STRUCT(
        s.record_id AS output_id,
-       s.resolved_sponsor_id,
-       s.normalized_sponsor,
-       s.final_industry,
-       s.confidence_score,
-       s.review_flag,
-       s.method,
-       s.resolution_status,
-       s.classified_at AS processed_at
+       CAST(NULL AS STRING) AS resolved_sponsor_id,
+       'Unresolved Sponsor' AS normalized_sponsor,
+       CAST(NULL AS STRING) AS final_industry,
+       0.0 AS confidence_score,
+       'Resolve' AS review_flag,
+       'Unclassified' AS method,
+       'UNRESOLVED' AS resolution_status,
+       s.scraped_at AS processed_at,
+       s.campaign_id AS campaign_id,
+       s.package_id AS package_id
      )]
   )
 ) io
@@ -2215,14 +2217,16 @@ class BigQueryDataService:
             sql = f"""
             WITH deduped_posts AS (
                 SELECT
-                    post_url,
-                    views,
-                    reactions_count,
-                    forwards,
-                    loaded_at,
-                    ROW_NUMBER() OVER (PARTITION BY post_url ORDER BY loaded_at DESC) AS rn
-                FROM `{PROJECT_ID}.raw_ingestion.telegram_posts`
-                WHERE post_url IN UNNEST(@urls)
+                    p.post_url,
+                    m.views,
+                    m.reactions AS reactions_count,
+                    m.forwards,
+                    p.loaded_at,
+                    ROW_NUMBER() OVER (PARTITION BY p.post_url ORDER BY m.captured_at DESC, p.loaded_at DESC) AS rn
+                FROM `{PROJECT_ID}.raw_ingestion.telegram_posts` p
+                LEFT JOIN `{PROJECT_ID}.raw_ingestion.telegram_metrics` m
+                  ON p.post_id = m.post_id
+                WHERE p.post_url IN UNNEST(@urls)
             )
             SELECT post_url, views, reactions_count, forwards, loaded_at
             FROM deduped_posts
@@ -2416,14 +2420,17 @@ class BigQueryDataService:
         us_client = getattr(self, "client_us", self.client)
 
         q_post = f"""
-        SELECT post_id, channel, message_id, publisher, post_url, published_at, text, views, forwards, reactions_count
-        FROM `{PROJECT_ID}.raw_ingestion.telegram_posts`
-        WHERE post_id = @ident 
-           OR post_url = @ident
-           OR CONCAT(channel, ':', CAST(message_id AS STRING)) = @ident
-           OR post_url LIKE CONCAT('%/', @ident)
-           OR post_url = REPLACE(@ident, 'http://', 'https://')
-        ORDER BY loaded_at DESC
+        SELECT p.post_id, p.channel, p.message_id, p.publisher, p.post_url, p.published_at, p.text,
+               m.views, m.forwards, m.reactions AS reactions_count
+        FROM `{PROJECT_ID}.raw_ingestion.telegram_posts` p
+        LEFT JOIN `{PROJECT_ID}.raw_ingestion.telegram_metrics` m
+          ON p.post_id = m.post_id
+        WHERE p.post_id = @ident 
+           OR p.post_url = @ident
+           OR CONCAT(p.channel, ':', CAST(p.message_id AS STRING)) = @ident
+           OR p.post_url LIKE CONCAT('%/', @ident)
+           OR p.post_url = REPLACE(@ident, 'http://', 'https://')
+        ORDER BY m.captured_at DESC, p.loaded_at DESC
         LIMIT 1
         """
         job_config = bigquery.QueryJobConfig(query_parameters=[
@@ -2812,19 +2819,20 @@ class BigQueryDataService:
         review_base AS (
             SELECT
                 s.record_id,
-                CONCAT(s.record_id, '|', IFNULL(s.normalized_sponsor, '')) AS review_unit_key,
+                CONCAT(s.record_id, '|', IFNULL(c.normalized_sponsor, '')) AS review_unit_key,
                 DATE(s.published_at, 'Asia/Singapore') AS pub_date,
                 DATE_TRUNC(DATE(s.published_at, 'Asia/Singapore'), WEEK(MONDAY)) AS pub_week_sgt,
-                s.review_flag AS original_review_flag,
-                IF(s.review_status = 'Completed', 'Done', s.review_flag) AS current_review_flag,
-                IF(s.review_status = 'Completed', 'Final', 'Pending') AS human_review_status,
+                c.review_flag AS original_review_flag,
+                IF(UPPER(s.review_status) = 'COMPLETED', 'Done', c.review_flag) AS current_review_flag,
+                IF(UPPER(s.review_status) = 'COMPLETED', 'Final', 'Pending') AS human_review_status,
                 s.published_at AS updated_at
             FROM {SPONSORS_TABLE} s
+            LEFT JOIN UNNEST(s.classifications) c
             WHERE s.deleted_at IS NULL
-              AND ('website' IN UNNEST(s.source_platform) OR 'telegram' IN UNNEST(s.source_platform))
+              AND s.source_platform IN ('website', 'telegram')
               AND (
-                  s.review_status = 'Completed'
-                  OR (s.review_status = 'Pending' AND s.review_flag NOT IN ('No Review', 'Done', 'auto_passed'))
+                  UPPER(s.review_status) = 'COMPLETED'
+                  OR UPPER(s.review_status) = 'PENDING'
               )
         ),
         weekly_cohort_aggregates AS (
@@ -3035,19 +3043,20 @@ class BigQueryDataService:
         review_base AS (
             SELECT
                 s.record_id,
-                CONCAT(s.record_id, '|', IFNULL(s.normalized_sponsor, '')) AS review_unit_key,
+                CONCAT(s.record_id, '|', IFNULL(c.normalized_sponsor, '')) AS review_unit_key,
                 DATE(s.published_at, 'Asia/Singapore') AS pub_date,
                 DATE_TRUNC(DATE(s.published_at, 'Asia/Singapore'), WEEK(MONDAY)) AS pub_week_sgt,
-                s.review_flag AS original_review_flag,
-                IF(s.review_status = 'Completed', 'Done', s.review_flag) AS current_review_flag,
-                IF(s.review_status = 'Completed', 'Final', 'Pending') AS human_review_status,
+                c.review_flag AS original_review_flag,
+                IF(UPPER(s.review_status) = 'COMPLETED', 'Done', c.review_flag) AS current_review_flag,
+                IF(UPPER(s.review_status) = 'COMPLETED', 'Final', 'Pending') AS human_review_status,
                 s.published_at AS updated_at
             FROM {SPONSORS_TABLE} s
+            LEFT JOIN UNNEST(s.classifications) c
             WHERE s.deleted_at IS NULL
-              AND ('website' IN UNNEST(s.source_platform) OR 'telegram' IN UNNEST(s.source_platform))
+              AND s.source_platform IN ('website', 'telegram')
               AND (
-                  s.review_status = 'Completed'
-                  OR (s.review_status = 'Pending' AND s.review_flag NOT IN ('No Review', 'Done', 'auto_passed'))
+                  UPPER(s.review_status) = 'COMPLETED'
+                  OR UPPER(s.review_status) = 'PENDING'
               )
         ),
         weekly_cohorts AS (
@@ -3138,43 +3147,41 @@ class BigQueryDataService:
         status: str = "Pending"
     ) -> Dict[str, Any]:
         """Paginated queue for HITL review page reading from consolidated sponsors table."""
-        where_clauses = ["s.deleted_at IS NULL", "('website' IN UNNEST(s.source_platform) OR 'telegram' IN UNNEST(s.source_platform))"]
+        where_clauses = ["s.deleted_at IS NULL", "s.source_platform IN ('website', 'telegram')"]
         params = []
 
         is_done_flag = review_flag in ("Done", "Completed")
         if is_done_flag:
-            where_clauses.append("s.review_status = 'Completed'")
+            where_clauses.append("UPPER(s.review_status) = 'COMPLETED'")
         elif status in ("Pending", "Outstanding"):
-            where_clauses.append("s.review_status = 'Pending'")
-            where_clauses.append("s.review_flag NOT IN ('No Review', 'Done', 'auto_passed')")
+            where_clauses.append("UPPER(s.review_status) = 'PENDING'")
         elif status in ("Completed", "Done", "Final", "Human Reviewed"):
-            where_clauses.append("s.review_status = 'Completed'")
+            where_clauses.append("UPPER(s.review_status) = 'COMPLETED'")
         else:
-            where_clauses.append("(s.review_status = 'Completed' OR (s.review_status = 'Pending' AND s.review_flag NOT IN ('No Review', 'Done', 'auto_passed')))")
+            where_clauses.append("(UPPER(s.review_status) = 'COMPLETED' OR UPPER(s.review_status) = 'PENDING')")
 
         if review_flag != "All" and not is_done_flag:
             if review_flag in ("Check", "Needs Check"):
-                where_clauses.append("s.review_flag IN ('Check', 'Needs Check')")
+                where_clauses.append("s.c.review_flag IN ('Check', 'Needs Check')")
             else:
-                where_clauses.append("s.review_flag = @review_flag")
+                where_clauses.append("s.c.review_flag = @review_flag")
                 params.append(bigquery.ScalarQueryParameter("review_flag", "STRING", review_flag))
 
         if industry != "All":
-            where_clauses.append("s.final_industry = @industry")
+            where_clauses.append("s.c.final_industry = @industry")
             params.append(bigquery.ScalarQueryParameter("industry", "STRING", industry))
 
         if search:
             q = f"%{search.strip().lower()}%"
-            where_clauses.append("(LOWER(s.record_id) LIKE @q OR LOWER(s.title) LIKE @q OR LOWER(s.normalized_sponsor) LIKE @q OR LOWER(s.publisher) LIKE @q)")
+            where_clauses.append("(LOWER(s.record_id) LIKE @q OR LOWER(s.title) LIKE @q OR LOWER(s.c.normalized_sponsor) LIKE @q OR LOWER(s.publisher) LIKE @q)")
             params.append(bigquery.ScalarQueryParameter("q", "STRING", q))
 
         where_sql_s = " AND ".join(where_clauses)
         offset = (page - 1) * limit
 
         data_sql = f"""
-        WITH filtered AS (
+        WITH base AS (
             SELECT
-                CONCAT(s.record_id, '|', IFNULL(s.normalized_sponsor, '')) AS review_item_key,
                 s.record_id,
                 s.publisher,
                 s.content_url,
@@ -3182,17 +3189,34 @@ class BigQueryDataService:
                 s.content_text,
                 s.published_at,
                 s.sponsors_raw,
-                s.normalized_sponsor AS raw_sponsor,
-                s.resolved_sponsor_id,
-                s.normalized_sponsor,
-                s.final_industry,
-                s.review_flag AS original_review_flag,
-                IF(s.review_status = 'Completed', 'Done', s.review_flag) AS current_review_flag,
-                IF(s.review_status = 'Completed', 'Final', 'Pending') AS human_review_status,
-                s.confidence_score,
-                s.method AS classification_method,
-                COUNT(*) OVER() as filtered_total
+                s.review_status,
+                s.source_platform,
+                s.deleted_at,
+                s.classifications,
+                s.classifications[SAFE_OFFSET(0)] AS c
             FROM {SPONSORS_TABLE} s
+        ),
+        filtered AS (
+            SELECT
+                CONCAT(s.record_id, '|', IFNULL(s.c.normalized_sponsor, '')) AS review_item_key,
+                s.record_id,
+                s.publisher,
+                s.content_url,
+                s.title,
+                s.content_text,
+                s.published_at,
+                s.sponsors_raw,
+                s.c.normalized_sponsor AS raw_sponsor,
+                s.c.resolved_sponsor_id,
+                s.c.normalized_sponsor,
+                s.c.final_industry,
+                s.c.review_flag AS original_review_flag,
+                IF(UPPER(s.review_status) = 'COMPLETED', 'Done', s.c.review_flag) AS current_review_flag,
+                IF(UPPER(s.review_status) = 'COMPLETED', 'Final', 'Pending') AS human_review_status,
+                s.c.confidence_score,
+                s.c.method AS classification_method,
+                COUNT(*) OVER() as filtered_total
+            FROM base s
             WHERE {where_sql_s}
             ORDER BY s.published_at DESC, s.record_id ASC
             LIMIT @limit OFFSET @offset
@@ -3210,20 +3234,20 @@ class BigQueryDataService:
                      ) FROM UNNEST(s.classifications) c
                    ),
                    [STRUCT(
-                     s.resolved_sponsor_id AS sponsor_id,
-                     s.normalized_sponsor AS sponsor_name,
-                     s.final_industry AS industry,
-                     s.method AS method
+                     s.c.resolved_sponsor_id AS sponsor_id,
+                     s.c.normalized_sponsor AS sponsor_name,
+                     s.c.final_industry AS industry,
+                     s.c.method AS method
                    )]
                 ) AS human_resolved_sponsors
-            FROM {SPONSORS_TABLE} s
+            FROM base s
             WHERE s.record_id IN (SELECT record_id FROM filtered)
         ),
         global_stats AS (
             SELECT COUNT(DISTINCT s.record_id) as outstanding_count
-            FROM {SPONSORS_TABLE} s
-            WHERE s.deleted_at IS NULL AND s.review_status = 'Pending'
-              AND s.review_flag NOT IN ('No Review', 'Done', 'auto_passed')
+            FROM base s
+            WHERE s.deleted_at IS NULL AND UPPER(s.review_status) = 'PENDING'
+              AND s.source_platform IN ('website', 'telegram')
         )
         SELECT
             f.*,
@@ -4756,15 +4780,7 @@ class BigQueryDataService:
         q_sponsors_update = f"""
         UPDATE {SPONSORS_TABLE}
         SET
-          resolved_sponsor_id = @primary_sponsor_id,
-          normalized_sponsor = @primary_sponsor_name,
-          final_industry = @primary_industry,
-          confidence_score = 1.0,
-          review_flag = 'No Review',
-          method = @method,
-          resolution_status = 'resolved',
-          review_status = 'Completed',
-          classified_at = CURRENT_TIMESTAMP(),
+          review_status = 'COMPLETED',
           classifications = ARRAY(
             SELECT AS STRUCT
               GENERATE_UUID() AS output_id,
@@ -4775,7 +4791,9 @@ class BigQueryDataService:
               'No Review' AS review_flag,
               @method AS method,
               'resolved' AS resolution_status,
-              CURRENT_TIMESTAMP() AS processed_at
+              CURRENT_TIMESTAMP() AS processed_at,
+              campaign_id,
+              package_id
             FROM UNNEST(@sponsors) s
           )
         WHERE record_id = @rec_id;
@@ -4946,14 +4964,15 @@ class BigQueryDataService:
         cand_sql = f"""
         SELECT
             s.record_id,
-            CONCAT(s.record_id, '|', IFNULL(s.normalized_sponsor, '')) AS review_item_key,
-            s.normalized_sponsor AS dr_norm,
-            s.normalized_sponsor AS dr_raw,
-            s.normalized_sponsor AS io_norm,
+            CONCAT(s.record_id, '|', IFNULL(c.normalized_sponsor, '')) AS review_item_key,
+            c.normalized_sponsor AS dr_norm,
+            c.normalized_sponsor AS dr_raw,
+            c.normalized_sponsor AS io_norm,
             s.sponsors_raw,
             1 AS dr_cnt
         FROM {SPONSORS_TABLE} AS s
-        WHERE (s.resolved_sponsor_id IS NULL OR TRIM(s.resolved_sponsor_id) = '')
+        LEFT JOIN UNNEST(s.classifications) AS c
+        WHERE (c.resolved_sponsor_id IS NULL OR TRIM(c.resolved_sponsor_id) = '' OR UPPER(s.review_status) = 'PENDING')
           AND s.deleted_at IS NULL
         """
         try:
@@ -5055,15 +5074,7 @@ class BigQueryDataService:
         apply_sql = f"""
         UPDATE {SPONSORS_TABLE} AS T
         SET
-          resolved_sponsor_id = S.sponsor_id,
-          normalized_sponsor = S.sponsor_name,
-          final_industry = COALESCE(NULLIF(NULLIF(TRIM(S.industry), ''), 'Unclassified'), NULLIF(TRIM(T.final_industry), ''), 'Unclassified'),
-          review_flag = 'No Review',
-          method = 'auto_exact_match',
-          confidence_score = 1.0,
-          resolution_status = 'resolved',
-          review_status = 'Completed',
-          classified_at = CURRENT_TIMESTAMP(),
+          review_status = 'COMPLETED',
           classifications = ARRAY(
             SELECT AS STRUCT
               GENERATE_UUID() AS output_id,
@@ -5074,11 +5085,13 @@ class BigQueryDataService:
               'No Review' AS review_flag,
               'auto_exact_match' AS method,
               'resolved' AS resolution_status,
-              CURRENT_TIMESTAMP() AS processed_at
+              CURRENT_TIMESTAMP() AS processed_at,
+              T.campaign_id,
+              T.package_id
           )
         FROM UNNEST(@matches) AS S
         WHERE T.record_id = S.record_id
-          AND (T.resolved_sponsor_id IS NULL OR TRIM(T.resolved_sponsor_id) = '');
+          AND UPPER(T.review_status) = 'PENDING';
         """
         cfg = bigquery.QueryJobConfig(query_parameters=[
             bigquery.ArrayQueryParameter("matches", "RECORD", struct_params)
@@ -5384,10 +5397,22 @@ class BigQueryDataService:
         if propagate_metadata:
             prop_sql = f"""
             UPDATE {SPONSORS_TABLE}
-            SET
-              normalized_sponsor = @tname,
-              final_industry = COALESCE(NULLIF(NULLIF(TRIM(@ind), ''), 'Unclassified'), final_industry)
-            WHERE resolved_sponsor_id = @sp_id;
+            SET classifications = ARRAY(
+              SELECT AS STRUCT
+                c.output_id,
+                c.resolved_sponsor_id,
+                IF(c.resolved_sponsor_id = @sp_id, @tname, c.normalized_sponsor) AS normalized_sponsor,
+                IF(c.resolved_sponsor_id = @sp_id, COALESCE(NULLIF(NULLIF(TRIM(@ind), ''), 'Unclassified'), c.final_industry), c.final_industry) AS final_industry,
+                c.confidence_score,
+                c.review_flag,
+                c.method,
+                c.resolution_status,
+                c.processed_at,
+                c.campaign_id,
+                c.package_id
+              FROM UNNEST(classifications) c
+            )
+            WHERE EXISTS(SELECT 1 FROM UNNEST(classifications) c WHERE c.resolved_sponsor_id = @sp_id);
             """
             prop_cfg = bigquery.QueryJobConfig(query_parameters=[
                 bigquery.ScalarQueryParameter("sp_id", "STRING", clean_id),
@@ -5498,11 +5523,22 @@ class BigQueryDataService:
         WHERE sponsor_id = @target_id;
 
         UPDATE {SPONSORS_TABLE}
-        SET
-          resolved_sponsor_id = @target_id,
-          normalized_sponsor = @target_name,
-          final_industry = COALESCE(NULLIF(NULLIF(TRIM(@target_ind), ''), 'Unclassified'), final_industry)
-        WHERE resolved_sponsor_id IN UNNEST(@source_ids);
+        SET classifications = ARRAY(
+          SELECT AS STRUCT
+            c.output_id,
+            IF(c.resolved_sponsor_id IN UNNEST(@source_ids), @target_id, c.resolved_sponsor_id) AS resolved_sponsor_id,
+            IF(c.resolved_sponsor_id IN UNNEST(@source_ids), @target_name, c.normalized_sponsor) AS normalized_sponsor,
+            IF(c.resolved_sponsor_id IN UNNEST(@source_ids), COALESCE(NULLIF(NULLIF(TRIM(@target_ind), ''), 'Unclassified'), c.final_industry), c.final_industry) AS final_industry,
+            c.confidence_score,
+            c.review_flag,
+            c.method,
+            c.resolution_status,
+            c.processed_at,
+            c.campaign_id,
+            c.package_id
+          FROM UNNEST(classifications) c
+        )
+        WHERE EXISTS(SELECT 1 FROM UNNEST(classifications) c WHERE c.resolved_sponsor_id IN UNNEST(@source_ids));
 
         -- Re-point parent_sponsor_id on any dictionary child referencing merged source_ids
         UPDATE {DICTIONARY_TABLE}
@@ -5586,11 +5622,22 @@ class BigQueryDataService:
             tx_sql = f"""
             BEGIN TRANSACTION;
             UPDATE {SPONSORS_TABLE}
-            SET
-              resolved_sponsor_id = @rep_id,
-              normalized_sponsor = @rep_name,
-              final_industry = COALESCE(NULLIF(NULLIF(TRIM(@rep_ind), ''), 'Unclassified'), final_industry)
-            WHERE resolved_sponsor_id = @sp_id;
+            SET classifications = ARRAY(
+              SELECT AS STRUCT
+                c.output_id,
+                IF(c.resolved_sponsor_id = @sp_id, @rep_id, c.resolved_sponsor_id) AS resolved_sponsor_id,
+                IF(c.resolved_sponsor_id = @sp_id, @rep_name, c.normalized_sponsor) AS normalized_sponsor,
+                IF(c.resolved_sponsor_id = @sp_id, COALESCE(NULLIF(NULLIF(TRIM(@rep_ind), ''), 'Unclassified'), c.final_industry), c.final_industry) AS final_industry,
+                c.confidence_score,
+                c.review_flag,
+                c.method,
+                c.resolution_status,
+                c.processed_at,
+                c.campaign_id,
+                c.package_id
+              FROM UNNEST(classifications) c
+            )
+            WHERE EXISTS(SELECT 1 FROM UNNEST(classifications) c WHERE c.resolved_sponsor_id = @sp_id);
 
             UPDATE {DICTIONARY_TABLE}
             SET
@@ -5613,14 +5660,23 @@ class BigQueryDataService:
             BEGIN TRANSACTION;
             UPDATE {SPONSORS_TABLE}
             SET
-              review_status = 'Pending',
-              resolved_sponsor_id = CAST(NULL AS STRING),
-              review_flag = 'Resolve',
-              resolution_status = 'Unresolved',
-              method = 'human_review_reset',
-              confidence_score = 0.0,
-              classified_at = CURRENT_TIMESTAMP()
-            WHERE resolved_sponsor_id = @sp_id;
+              review_status = 'PENDING',
+              classifications = ARRAY(
+                SELECT AS STRUCT
+                  c.output_id,
+                  IF(c.resolved_sponsor_id = @sp_id, CAST(NULL AS STRING), c.resolved_sponsor_id) AS resolved_sponsor_id,
+                  c.normalized_sponsor,
+                  IF(c.resolved_sponsor_id = @sp_id, CAST(NULL AS STRING), c.final_industry) AS final_industry,
+                  IF(c.resolved_sponsor_id = @sp_id, 0.0, c.confidence_score) AS confidence_score,
+                  IF(c.resolved_sponsor_id = @sp_id, 'Resolve', c.review_flag) AS review_flag,
+                  IF(c.resolved_sponsor_id = @sp_id, 'human_review_reset', c.method) AS method,
+                  IF(c.resolved_sponsor_id = @sp_id, 'UNRESOLVED', c.resolution_status) AS resolution_status,
+                  c.processed_at,
+                  c.campaign_id,
+                  c.package_id
+                FROM UNNEST(classifications) c
+              )
+            WHERE EXISTS(SELECT 1 FROM UNNEST(classifications) c WHERE c.resolved_sponsor_id = @sp_id);
 
             UPDATE {DICTIONARY_TABLE}
             SET
@@ -5672,11 +5728,11 @@ class BigQueryDataService:
             conds.append("s.resolved_sponsor_id = @sp_id")
             params.append(bigquery.ScalarQueryParameter("sp_id", "STRING", sponsor_id.strip()))
         if industry and industry.strip() and industry != "All":
-            conds.append("COALESCE(NULLIF(TRIM(d.primary_industry), ''), s.final_industry) = @ind")
+            conds.append("s.final_industry = @ind")
             params.append(bigquery.ScalarQueryParameter("ind", "STRING", industry.strip()))
         if search and search.strip():
             conds.append(
-                "(LOWER(COALESCE(s.title, '')) LIKE @q OR LOWER(COALESCE(d.true_name, s.normalized_sponsor, '')) LIKE @q "
+                "(LOWER(COALESCE(s.title, '')) LIKE @q OR LOWER(COALESCE(s.normalized_sponsor, '')) LIKE @q "
                 "OR LOWER(s.record_id) LIKE @q OR LOWER(s.resolved_sponsor_id) LIKE @q)"
             )
             params.append(bigquery.ScalarQueryParameter("q", "STRING", f"%{search.strip().lower()}%"))
@@ -5694,18 +5750,17 @@ class BigQueryDataService:
         SELECT
           s.record_id,
           s.resolved_sponsor_id,
-          COALESCE(NULLIF(TRIM(d.true_name), ''), s.normalized_sponsor) AS canonical_name,
-          COALESCE(NULLIF(TRIM(d.primary_industry), ''), s.final_industry) AS industry,
+          s.normalized_sponsor AS canonical_name,
+          s.final_industry AS industry,
           s.method,
-          s.classified_at AS processed_at,
+          s.processed_at,
           s.publisher,
           s.title,
           s.content_url,
-          DATE(s.published_at, 'Asia/Singapore') AS published_date,
+          s.published_date,
           s.sponsors_raw,
           COUNT(*) OVER() AS total_count
-        FROM {SPONSORS_TABLE} AS s
-        LEFT JOIN {DICTIONARY_TABLE} AS d ON s.resolved_sponsor_id = d.sponsor_id
+        FROM {VIEW_NAME} AS s
         WHERE {where_sql}
         ORDER BY s.published_at DESC, s.record_id ASC
         LIMIT @limit OFFSET @offset
@@ -5761,11 +5816,11 @@ class BigQueryDataService:
             conds.append("s.record_id IN UNNEST(@rec_ids)")
             params.append(bigquery.ArrayQueryParameter("rec_ids", "STRING", clean_ids))
         if clean_sp:
-            conds.append("s.resolved_sponsor_id = @sp_id")
+            conds.append("EXISTS(SELECT 1 FROM UNNEST(s.classifications) c WHERE c.resolved_sponsor_id = @sp_id)")
             params.append(bigquery.ScalarQueryParameter("sp_id", "STRING", clean_sp))
         where_sql = " AND ".join(conds)
 
-        # Fetch affected records and original raw sponsor text first so dashboard_review exists for reset rows
+        # Fetch affected records first
         find_sql = f"""
         SELECT DISTINCT
           s.record_id,
@@ -5773,9 +5828,7 @@ class BigQueryDataService:
           s.title,
           s.content_url,
           s.published_at,
-          s.sponsors_raw,
-          s.final_industry,
-          s.normalized_sponsor
+          s.sponsors_raw
         FROM {SPONSORS_TABLE} AS s
         WHERE {where_sql}
         """
@@ -5792,13 +5845,22 @@ class BigQueryDataService:
         tx_sql = f"""
         UPDATE {SPONSORS_TABLE}
         SET
-          review_status = 'Pending',
-          resolved_sponsor_id = CAST(NULL AS STRING),
-          review_flag = 'Resolve',
-          resolution_status = 'Unresolved',
-          method = 'human_review_reset',
-          confidence_score = 0.0,
-          classified_at = CURRENT_TIMESTAMP()
+          review_status = 'PENDING',
+          classifications = ARRAY(
+            SELECT AS STRUCT
+              c.output_id,
+              CAST(NULL AS STRING) AS resolved_sponsor_id,
+              c.normalized_sponsor,
+              CAST(NULL AS STRING) AS final_industry,
+              0.0 AS confidence_score,
+              'Resolve' AS review_flag,
+              'human_review_reset' AS method,
+              'UNRESOLVED' AS resolution_status,
+              CURRENT_TIMESTAMP() AS processed_at,
+              c.campaign_id,
+              c.package_id
+            FROM UNNEST(classifications) c
+          )
         WHERE record_id IN UNNEST(@affected_ids);
         """
         cfg = bigquery.QueryJobConfig(query_parameters=[
@@ -5891,12 +5953,22 @@ class BigQueryDataService:
         dml_sql = f"""
         UPDATE {SPONSORS_TABLE}
         SET
-            final_industry = COALESCE(@industry, final_industry),
-            review_flag = 'No Review',
-            method = 'human_review_resolved',
-            confidence_score = 1.0,
-            classified_at = CURRENT_TIMESTAMP(),
-            review_status = 'Completed'
+            review_status = 'COMPLETED',
+            classifications = ARRAY(
+              SELECT AS STRUCT
+                c.output_id,
+                c.resolved_sponsor_id,
+                c.normalized_sponsor,
+                COALESCE(@industry, c.final_industry) AS final_industry,
+                1.0 AS confidence_score,
+                'No Review' AS review_flag,
+                'human_review_resolved' AS method,
+                'resolved' AS resolution_status,
+                CURRENT_TIMESTAMP() AS processed_at,
+                c.campaign_id,
+                c.package_id
+              FROM UNNEST(classifications) c
+            )
         WHERE record_id = @record_id;
         """
         dml_params = [
@@ -5920,32 +5992,32 @@ class BigQueryDataService:
         """Fetch consolidated campaigns across publishers with placement and platform counts."""
         where_conds = [
             "s.deleted_at IS NULL",
-            "('website' IN UNNEST(s.source_platform) OR 'telegram' IN UNNEST(s.source_platform))",
+            "s.source_platform IN ('website', 'telegram')",
             "s.campaign_id IS NOT NULL"
         ]
         params = []
         if industry != "All":
-            where_conds.append("s.final_industry = @industry")
+            where_conds.append("s.classifications[SAFE_OFFSET(0)].final_industry = @industry")
             params.append(bigquery.ScalarQueryParameter("industry", "STRING", industry))
         if publisher != "All":
             where_conds.append("s.publisher = @publisher")
             params.append(bigquery.ScalarQueryParameter("publisher", "STRING", publisher))
         if search:
             q = f"%{search.strip().lower()}%"
-            where_conds.append("(LOWER(s.campaign_id) LIKE @q OR LOWER(COALESCE(s.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) LIKE @q OR LOWER(s.title) LIKE @q)")
+            where_conds.append("(LOWER(s.campaign_id) LIKE @q OR LOWER(COALESCE(s.classifications[SAFE_OFFSET(0)].normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) LIKE @q OR LOWER(s.title) LIKE @q)")
             params.append(bigquery.ScalarQueryParameter("q", "STRING", q))
         
         where_sql = " AND ".join(where_conds)
         sql = f"""
         SELECT 
             s.campaign_id,
-            MAX(COALESCE(s.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) AS sponsor,
-            MAX(s.final_industry) AS industry,
+            MAX(COALESCE(s.classifications[SAFE_OFFSET(0)].normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) AS sponsor,
+            MAX(s.classifications[SAFE_OFFSET(0)].final_industry) AS industry,
             COUNT(DISTINCT s.record_id) AS placement_count,
             COUNT(DISTINCT s.publisher) AS publisher_count,
             STRING_AGG(DISTINCT s.publisher, ', ' ORDER BY s.publisher) AS publishers,
-            COUNT(DISTINCT IF('telegram' IN UNNEST(s.source_platform), s.record_id, NULL)) AS telegram_count,
-            COUNT(DISTINCT IF('website' IN UNNEST(s.source_platform), s.record_id, NULL)) AS website_count,
+            COUNT(DISTINCT IF(s.source_platform = 'telegram', s.record_id, NULL)) AS telegram_count,
+            COUNT(DISTINCT IF(s.source_platform = 'website', s.record_id, NULL)) AS website_count,
             MIN(s.published_at) AS first_seen,
             MAX(s.published_at) AS last_seen,
             MAX(s.title) AS sample_title
@@ -5987,12 +6059,12 @@ class BigQueryDataService:
             s.sponsors_raw,
             s.sponsorship_evidence,
             s.content_text,
-            COALESCE(s.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)]) AS sponsor,
-            s.final_industry AS industry,
-            s.native_post_id
+            COALESCE(s.classifications[SAFE_OFFSET(0)].normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)]) AS sponsor,
+            s.classifications[SAFE_OFFSET(0)].final_industry AS industry,
+            s.record_id AS native_post_id
         FROM `{PROJECT_ID}.{DATASET_ID}.sponsors` s
         WHERE s.deleted_at IS NULL 
-          AND ('website' IN UNNEST(s.source_platform) OR 'telegram' IN UNNEST(s.source_platform))
+          AND s.source_platform IN ('website', 'telegram')
           AND s.campaign_id = @cid
         ORDER BY s.published_at DESC
         """
@@ -6009,7 +6081,7 @@ class BigQueryDataService:
         telegram_post_ids = []
 
         for r in rows:
-            is_tg = "telegram" in (r["source_platform"] or [])
+            is_tg = (r["source_platform"] == "telegram")
             if is_tg and r["native_post_id"]:
                 telegram_post_ids.append(r["native_post_id"])
             placements.append({
@@ -6130,8 +6202,8 @@ class BigQueryDataService:
         """Fetch list of distinct advertisers with placement counts, publisher usage, and platform breakdown."""
         where_conds = [
             "s.deleted_at IS NULL",
-            "('website' IN UNNEST(s.source_platform) OR 'telegram' IN UNNEST(s.source_platform))",
-            "COALESCE(s.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)]) IS NOT NULL"
+            "s.source_platform IN ('website', 'telegram')",
+            "COALESCE(s.classifications[SAFE_OFFSET(0)].normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)]) IS NOT NULL"
         ]
         params = []
         if start_date:
@@ -6141,26 +6213,26 @@ class BigQueryDataService:
             where_conds.append("DATE(s.published_at) <= @end_date")
             params.append(bigquery.ScalarQueryParameter("end_date", "DATE", end_date))
         if industry != "All":
-            where_conds.append("s.final_industry = @industry")
+            where_conds.append("s.classifications[SAFE_OFFSET(0)].final_industry = @industry")
             params.append(bigquery.ScalarQueryParameter("industry", "STRING", industry))
         if publisher != "All":
             where_conds.append("s.publisher = @publisher")
             params.append(bigquery.ScalarQueryParameter("publisher", "STRING", publisher))
         if search:
             q = f"%{search.strip().lower()}%"
-            where_conds.append("(LOWER(COALESCE(s.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) LIKE @q OR LOWER(s.final_industry) LIKE @q)")
+            where_conds.append("(LOWER(COALESCE(s.classifications[SAFE_OFFSET(0)].normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) LIKE @q OR LOWER(s.classifications[SAFE_OFFSET(0)].final_industry) LIKE @q)")
             params.append(bigquery.ScalarQueryParameter("q", "STRING", q))
         
         where_sql = " AND ".join(where_conds)
         sql = f"""
         SELECT 
-            COALESCE(s.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)]) AS sponsor,
-            MAX(s.final_industry) AS industry,
+            COALESCE(s.classifications[SAFE_OFFSET(0)].normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)]) AS sponsor,
+            MAX(s.classifications[SAFE_OFFSET(0)].final_industry) AS industry,
             COUNT(DISTINCT s.record_id) AS placement_count,
             COUNT(DISTINCT s.publisher) AS publisher_count,
             STRING_AGG(DISTINCT s.publisher, ', ' ORDER BY s.publisher) AS publishers,
-            COUNT(DISTINCT IF('telegram' IN UNNEST(s.source_platform), s.record_id, NULL)) AS telegram_count,
-            COUNT(DISTINCT IF('website' IN UNNEST(s.source_platform), s.record_id, NULL)) AS website_count,
+            COUNT(DISTINCT IF(s.source_platform = 'telegram', s.record_id, NULL)) AS telegram_count,
+            COUNT(DISTINCT IF(s.source_platform = 'website', s.record_id, NULL)) AS website_count,
             MIN(s.published_at) AS first_seen,
             MAX(s.published_at) AS last_seen
         FROM `{PROJECT_ID}.{DATASET_ID}.sponsors` s
@@ -6193,14 +6265,14 @@ class BigQueryDataService:
         SELECT 
             s.publisher,
             COUNT(DISTINCT s.record_id) AS total_placements,
-            COUNT(DISTINCT IF('website' IN UNNEST(s.source_platform), s.record_id, NULL)) AS website_placements,
-            COUNT(DISTINCT IF('telegram' IN UNNEST(s.source_platform), s.record_id, NULL)) AS telegram_placements,
-            COUNT(DISTINCT COALESCE(s.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) AS unique_sponsors,
-            COUNT(DISTINCT s.final_industry) AS unique_industries,
+            COUNT(DISTINCT IF(s.source_platform = 'website', s.record_id, NULL)) AS website_placements,
+            COUNT(DISTINCT IF(s.source_platform = 'telegram', s.record_id, NULL)) AS telegram_placements,
+            COUNT(DISTINCT COALESCE(s.classifications[SAFE_OFFSET(0)].normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) AS unique_sponsors,
+            COUNT(DISTINCT s.classifications[SAFE_OFFSET(0)].final_industry) AS unique_industries,
             MIN(s.published_at) AS first_published,
             MAX(s.published_at) AS last_published
         FROM `{PROJECT_ID}.{DATASET_ID}.sponsors` s
-        WHERE s.deleted_at IS NULL AND ('website' IN UNNEST(s.source_platform) OR 'telegram' IN UNNEST(s.source_platform))
+        WHERE s.deleted_at IS NULL AND s.source_platform IN ('website', 'telegram')
         GROUP BY 1
         ORDER BY total_placements DESC
         """

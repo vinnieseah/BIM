@@ -441,7 +441,7 @@ def build_sponsored_record(
     content_text: str,
     raw_sponsors: List[str],
     sponsorship_evidence: str = "",
-    source_platform: Optional[List[str]] = None,
+    source_platform: Optional[Any] = None,
     content_type: str = "article",
     media_urls: Optional[List[str]] = None,
     native_post_id: Optional[str] = None,
@@ -459,9 +459,17 @@ def build_sponsored_record(
 
     cleaned_sponsors = normalize_sponsors_raw(raw_sponsors)
 
+    # Standardize source_platform to scalar STRING ('website' or 'telegram')
+    if isinstance(source_platform, (list, tuple, set)) and source_platform:
+        platform_str = str(list(source_platform)[0]).lower()
+    elif isinstance(source_platform, str) and source_platform:
+        platform_str = source_platform.lower()
+    else:
+        platform_str = "website"
+
     return {
         "record_id": rec_id,
-        "source_platform": source_platform or ["website"],
+        "source_platform": platform_str,
         "content_type": content_type,
         "publisher": canon_pub,
         "content_url": c_url,
@@ -469,10 +477,8 @@ def build_sponsored_record(
         "content_text": content_text.strip() if content_text else None,
         "published_at": pub_at_utc.isoformat() if pub_at_utc else None,
         "sponsors_raw": cleaned_sponsors,
-        "media_urls": media_urls or [],
         "scraped_at": scraped_at_utc.isoformat(),
         "sponsorship_evidence": sponsorship_evidence.strip() if sponsorship_evidence else None,
         "sponsorship_status": "confirmed" if cleaned_sponsors or sponsorship_evidence else "potential",
-        "native_post_id": native_post_id,
-        "disclosure_type": "explicit_disclosure" if sponsorship_evidence else "category_tag",
+        "review_status": "PENDING",
     }

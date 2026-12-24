@@ -116,7 +116,7 @@ def audit_historical_telegram(
 
     # 1. Fetch raw messages from raw_ingestion
     raw_query = f"""
-    SELECT channel, message_id, text, published_at, views, forwards, reactions_count AS reactions, post_url
+    SELECT channel, message_id, text, published_at, post_url
     FROM `{config.GCP_PROJECT}.{config.BQ_RAW_DATASET}.{config.BQ_TELEGRAM_POSTS_TABLE}`
     WHERE text IS NOT NULL AND TRIM(text) != ''
       {start_clause} {end_clause} {chan_raw_clause}
@@ -128,9 +128,9 @@ def audit_historical_telegram(
     # 2. Fetch existing BigQuery production records
     bq_query = f"""
     SELECT record_id, publisher, content_url, title, content_text, published_at,
-           sponsors_raw, sponsorship_evidence, native_post_id
+           sponsors_raw, sponsorship_evidence
     FROM `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_SPONSORS_TABLE}`
-    WHERE 'telegram' IN UNNEST(source_platform)
+    WHERE source_platform = 'telegram'
       AND deleted_at IS NULL
       {start_clause} {end_clause} {chan_pub_clause}
     ORDER BY published_at

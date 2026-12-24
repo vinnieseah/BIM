@@ -61,7 +61,7 @@ def format_telegram_record(
 
     return {
         "record_id": record_id,
-        "source_platform": ["telegram"],
+        "source_platform": "telegram",
         "content_type": "telegram_post",
         "publisher": publisher,
         "content_url": post_url,
@@ -295,10 +295,16 @@ def ingest_telegram(
         chan_filter = f"AND LOWER(channel) = '{channel.lower()}'" if channel else ""
 
         query = f"""
-        SELECT channel, message_id, text, published_at, views, forwards, reactions_count AS reactions, post_url
-        FROM `{config.GCP_PROJECT}.{config.BQ_RAW_DATASET}.{config.BQ_TELEGRAM_POSTS_TABLE}`
-        WHERE {date_filter} {chan_filter}
-        ORDER BY published_at
+        SELECT p.channel, p.message_id, p.text, p.published_at,
+               COALESCE(m.views, 0) AS views,
+               COALESCE(m.forwards, 0) AS forwards,
+               COALESCE(m.reactions, 0) AS reactions,
+               p.post_url
+        FROM `{config.GCP_PROJECT}.{config.BQ_RAW_DATASET}.{config.BQ_TELEGRAM_POSTS_TABLE}` p
+        LEFT JOIN `{config.GCP_PROJECT}.{config.BQ_RAW_DATASET}.{config.BQ_TELEGRAM_METRICS_TABLE}` m
+          ON p.post_id = m.post_id AND m.checkpoint = 'baseline'
+        WHERE {date_filter.replace('loaded_at', 'p.loaded_at').replace('published_at', 'p.published_at')} {chan_filter.replace('channel', 'p.channel')}
+        ORDER BY p.published_at
         """
         raw_posts = [dict(r) for r in bq.query(query).result()]
 
