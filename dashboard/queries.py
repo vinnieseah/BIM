@@ -82,8 +82,8 @@ SELECT
     CAST(NULL AS STRING) AS author_name,
     s.sponsorship_evidence,
     CAST(NULL AS STRING) AS disclosure_type,
-    s.campaign_id,
-    s.package_id,
+    io.campaign_id AS campaign_id,
+    io.package_id AS package_id,
 
     -- Classification & Taxonomy Fields
     io.output_id,
@@ -142,8 +142,8 @@ CROSS JOIN UNNEST(
        'Unclassified' AS method,
        'UNRESOLVED' AS resolution_status,
        s.scraped_at AS processed_at,
-       s.campaign_id AS campaign_id,
-       s.package_id AS package_id
+       CAST(NULL AS STRING) AS campaign_id,
+       CAST(NULL AS STRING) AS package_id
      )]
   )
 ) io
@@ -335,7 +335,6 @@ class BigQueryDataService:
 
     def __init__(self):
         self.client = self._init_client()
-        self.client_us = self.client
         self._dict_cache = None
         self._dict_cache_time = 0
         self._dict_cache_mtime = None
@@ -460,8 +459,7 @@ class BigQueryDataService:
                 bigquery.ArrayQueryParameter("record_ids", "STRING", list(affected_record_ids or [])),
                 bigquery.ScalarQueryParameter("details_json", "STRING", json.dumps(details or {}, default=str)),
             ])
-            us_client = getattr(self, "client_us", self.client)
-            us_client.query(sql, job_config=cfg).result()
+            self.client.query(sql, job_config=cfg).result()
         except Exception as exc:
             print(f"[AUDIT_LOG] Warning logging {event_type}: {exc}")
 
@@ -2205,7 +2203,6 @@ class BigQueryDataService:
             return items
 
         try:
-            us_client = getattr(self, "client_us", self.client)
             unique_urls = list(set(tg_urls))
             sql = f"""
             WITH deduped_posts AS (
@@ -2230,7 +2227,7 @@ class BigQueryDataService:
                     bigquery.ArrayQueryParameter("urls", "STRING", unique_urls)
                 ]
             )
-            rows = list(us_client.query(sql, job_config=job_config).result())
+            rows = list(self.client.query(sql, job_config=job_config).result())
             eng_map: Dict[str, Any] = {}
             for r in rows:
                 top_reactions = None
@@ -2410,7 +2407,6 @@ class BigQueryDataService:
     def get_telegram_post_detail(self, post_identifier: str) -> Dict[str, Any]:
         """Fetch full post details, emoji breakdown, and genuine checkpoint velocity metrics."""
         ident = str(post_identifier).strip()
-        us_client = getattr(self, "client_us", self.client)
 
         q_post = f"""
         SELECT p.post_id, p.channel, p.message_id, p.publisher, p.post_url, p.published_at, p.text,
@@ -2429,7 +2425,7 @@ class BigQueryDataService:
         job_config = bigquery.QueryJobConfig(query_parameters=[
             bigquery.ScalarQueryParameter("ident", "STRING", ident)
         ])
-        p_rows = list(us_client.query(q_post, job_config=job_config).result())
+        p_rows = list(self.client.query(q_post, job_config=job_config).result())
 
         post_data = {}
         if p_rows:
@@ -5072,8 +5068,8 @@ class BigQueryDataService:
               'auto_exact_match' AS method,
               'resolved' AS resolution_status,
               CURRENT_TIMESTAMP() AS processed_at,
-              T.campaign_id,
-              T.package_id
+              COALESCE((SELECT c.campaign_id FROM UNNEST(T.classifications) c LIMIT 1), CAST(NULL AS STRING)) AS campaign_id,
+              COALESCE((SELECT c.package_id FROM UNNEST(T.classifications) c LIMIT 1), CAST(NULL AS STRING)) AS package_id
           )
         FROM UNNEST(@matches) AS S
         WHERE T.record_id = S.record_id
@@ -5979,26 +5975,26 @@ class BigQueryDataService:
         where_conds = [
             "s.deleted_at IS NULL",
             "s.source_platform IN ('website', 'telegram')",
-            "s.campaign_id IS NOT NULL"
+            "c.campaign_id IS NOT NULL AND TRIM(c.campaign_id) != ''"
         ]
         params = []
         if industry != "All":
-            where_conds.append("s.classifications[SAFE_OFFSET(0)].final_industry = @industry")
+            where_conds.append("c.final_industry = @industry")
             params.append(bigquery.ScalarQueryParameter("industry", "STRING", industry))
         if publisher != "All":
             where_conds.append("s.publisher = @publisher")
             params.append(bigquery.ScalarQueryParameter("publisher", "STRING", publisher))
         if search:
             q = f"%{search.strip().lower()}%"
-            where_conds.append("(LOWER(s.campaign_id) LIKE @q OR LOWER(COALESCE(s.classifications[SAFE_OFFSET(0)].normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) LIKE @q OR LOWER(s.title) LIKE @q)")
+            where_conds.append("(LOWER(c.campaign_id) LIKE @q OR LOWER(COALESCE(c.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) LIKE @q OR LOWER(s.title) LIKE @q)")
             params.append(bigquery.ScalarQueryParameter("q", "STRING", q))
         
         where_sql = " AND ".join(where_conds)
         sql = f"""
         SELECT 
-            s.campaign_id,
-            MAX(COALESCE(s.classifications[SAFE_OFFSET(0)].normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) AS sponsor,
-            MAX(s.classifications[SAFE_OFFSET(0)].final_industry) AS industry,
+            c.campaign_id,
+            MAX(COALESCE(c.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) AS sponsor,
+            MAX(c.final_industry) AS industry,
             COUNT(DISTINCT s.record_id) AS placement_count,
             COUNT(DISTINCT s.publisher) AS publisher_count,
             STRING_AGG(DISTINCT s.publisher, ', ' ORDER BY s.publisher) AS publishers,
@@ -6008,8 +6004,9 @@ class BigQueryDataService:
             MAX(s.published_at) AS last_seen,
             MAX(s.title) AS sample_title
         FROM `{PROJECT_ID}.{DATASET_ID}.sponsors` s
+        CROSS JOIN UNNEST(s.classifications) c
         WHERE {where_sql}
-        GROUP BY 1
+        GROUP BY c.campaign_id
         ORDER BY placement_count DESC, last_seen DESC
         """
         job_config = bigquery.QueryJobConfig(query_parameters=params) if params else None
@@ -6035,7 +6032,7 @@ class BigQueryDataService:
         """Fetch details, placements, and genuine Telegram 5-checkpoint performance curves for a campaign."""
         sql = f"""
         SELECT 
-            s.campaign_id,
+            c.campaign_id,
             s.record_id,
             s.publisher,
             s.title,
@@ -6045,13 +6042,14 @@ class BigQueryDataService:
             s.sponsors_raw,
             s.sponsorship_evidence,
             s.content_text,
-            COALESCE(s.classifications[SAFE_OFFSET(0)].normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)]) AS sponsor,
-            s.classifications[SAFE_OFFSET(0)].final_industry AS industry,
+            COALESCE(c.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)]) AS sponsor,
+            c.final_industry AS industry,
             s.record_id AS native_post_id
         FROM `{PROJECT_ID}.{DATASET_ID}.sponsors` s
+        CROSS JOIN UNNEST(s.classifications) c
         WHERE s.deleted_at IS NULL 
           AND s.source_platform IN ('website', 'telegram')
-          AND s.campaign_id = @cid
+          AND c.campaign_id = @cid
         ORDER BY s.published_at DESC
         """
         job_config = bigquery.QueryJobConfig(query_parameters=[
@@ -6283,7 +6281,6 @@ class BigQueryDataService:
 def fetch_monitor_overview(bq_service, days: int = 7, include_backfill: bool = False, run_id: Optional[str] = None):
     """Fetch pipeline monitor overview reflecting the 5 real production stages."""
     proj = bq_service.client.project
-    us_client = getattr(bq_service, "client_us", bq_service.client)
 
     q_runs = f"""
     SELECT
@@ -6301,7 +6298,7 @@ def fetch_monitor_overview(bq_service, days: int = 7, include_backfill: bool = F
     """
     runs = []
     try:
-        runs_raw = list(us_client.query(q_runs).result())
+        runs_raw = list(bq_service.client.query(q_runs).result())
         for r in runs_raw:
             runs.append({
                 "pipeline_run_id": r.pipeline_run_id,

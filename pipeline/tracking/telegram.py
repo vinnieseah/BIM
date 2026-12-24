@@ -9,7 +9,9 @@ Saves observations to BigQuery `raw_ingestion.telegram_metrics`.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -213,16 +215,147 @@ def evaluate_telegram_post_metrics(
     return track_metrics_for_posts([post_copy], as_of=as_of)
 
 
+async def fetch_live_telegram_metrics_batch(
+    channel_messages: Dict[str, List[int]],
+) -> Dict[Tuple[str, int], Dict[str, Any]]:
+    """
+    Fetches live views, forwards, and emoji reactions directly from Telegram MTProto API
+    via Telethon for a dictionary of {channel_username: [message_id_1, message_id_2, ...]}.
+    Returns {(channel, message_id): {"views": int, "forwards": int, "reactions": int, "reaction_breakdown": list}}.
+    """
+    if not channel_messages:
+        return {}
+
+    from pipeline import config
+    from pipeline.ingestion.telegram import TelegramIngestionClient
+
+    if not (config.TELEGRAM_API_ID and config.TELEGRAM_API_HASH):
+        logger.warning("Telegram MTProto API credentials not configured. Skipping live metric retrieval.")
+        return {}
+
+    client_wrapper = TelegramIngestionClient(
+        api_id=config.TELEGRAM_API_ID,
+        api_hash=config.TELEGRAM_API_HASH,
+        session_name="bim_telegram_session",
+    )
+
+    results: Dict[Tuple[str, int], Dict[str, Any]] = {}
+    try:
+        client = await client_wrapper.get_client()
+        if not await client.is_user_authorized():
+            logger.warning("Telethon client not authorized for live metric tracking.")
+            return {}
+
+        for ch, msg_ids in channel_messages.items():
+            if not msg_ids:
+                continue
+            try:
+                entity = await client.get_entity(ch)
+                msgs = await client.get_messages(entity, ids=msg_ids)
+                if not isinstance(msgs, list):
+                    msgs = [msgs] if msgs else []
+
+                for m in msgs:
+                    if not m:
+                        continue
+                    v = getattr(m, "views", 0) or 0
+                    f = getattr(m, "forwards", 0) or 0
+                    rx_breakdown = []
+                    if getattr(m, "reactions", None) and getattr(m.reactions, "results", None):
+                        for res in m.reactions.results:
+                            em = getattr(res.reaction, "emoticon", None) or "other"
+                            cnt = getattr(res, "count", 0) or 0
+                            rx_breakdown.append({"emoji": str(em), "count": int(cnt)})
+                    total_rx = sum(x["count"] for x in rx_breakdown)
+
+                    results[(ch.lower(), m.id)] = {
+                        "views": v,
+                        "forwards": f,
+                        "reactions": total_rx,
+                        "reaction_breakdown": rx_breakdown,
+                    }
+            except Exception as e:
+                logger.warning(f"Failed to fetch live Telethon metrics for channel {ch}: {e}")
+    finally:
+        await client_wrapper.disconnect()
+
+    return results
+
+
 def track_telegram_metrics(
     as_of: Optional[datetime] = None,
     save: bool = True,
     posts: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """Tracks metrics for all due Telegram posts and merges into BigQuery."""
-    due_posts = posts or fetch_due_metrics_posts(as_of=as_of)
-    logger.info(f"Tracking metrics for {len(due_posts)} Telegram posts (as_of: {as_of or 'NOW'})...")
+    ref_time = as_of or datetime.now(timezone.utc)
+    due_posts = posts if posts is not None else fetch_due_metrics_posts(as_of=ref_time)
+    logger.info(f"Tracking metrics for {len(due_posts)} candidate Telegram posts (as_of: {ref_time.isoformat()})...")
 
-    observations = track_metrics_for_posts(due_posts, as_of=as_of)
+    # If posts already have live metrics (e.g., in unit tests or pre-populated fixtures), evaluate them directly
+    has_pre_populated_metrics = any(
+        p.get("views") is not None or (p.get("metrics") and p["metrics"].get("views") is not None)
+        for p in due_posts
+    )
+
+    if not has_pre_populated_metrics and due_posts:
+        posts_with_due_checkpoints = []
+        channel_to_ids: Dict[str, List[int]] = {}
+
+        for p in due_posts:
+            pub_at = p.get("published_at")
+            if isinstance(pub_at, str):
+                dt = datetime.fromisoformat(pub_at.replace("Z", "+00:00"))
+            elif isinstance(pub_at, datetime):
+                dt = pub_at
+            else:
+                continue
+
+            post_age = ref_time - dt
+            is_due = False
+            for cp, (win_start, win_end) in CHECKPOINT_WINDOWS.items():
+                if win_start <= post_age <= win_end:
+                    is_due = True
+                    break
+
+            if is_due:
+                ch = str(p.get("channel") or "").lower().replace("@", "").strip()
+                mid = p.get("message_id")
+                if not ch or not mid:
+                    url = str(p.get("content_url") or p.get("native_url") or p.get("post_url") or "")
+                    m = re.search(r"t\.me/([^/]+)/(\d+)", url)
+                    if m:
+                        ch = m.group(1).lower().replace("@", "").strip()
+                        mid = int(m.group(2))
+                        p["channel"] = ch
+                        p["message_id"] = mid
+
+                if ch and mid:
+                    posts_with_due_checkpoints.append(p)
+                    if ch not in channel_to_ids:
+                        channel_to_ids[ch] = []
+                    channel_to_ids[ch].append(int(mid))
+
+        if channel_to_ids:
+            logger.info(
+                f"Fetching live Telethon metrics for {sum(len(ids) for ids in channel_to_ids.values())} "
+                f"messages across {len(channel_to_ids)} channels..."
+            )
+            try:
+                live_metrics_map = asyncio.run(fetch_live_telegram_metrics_batch(channel_to_ids))
+                for p in posts_with_due_checkpoints:
+                    ch = str(p.get("channel") or "").lower().strip()
+                    mid = int(p.get("message_id") or 0)
+                    m_data = live_metrics_map.get((ch, mid))
+                    if m_data:
+                        p["views"] = m_data["views"]
+                        p["forwards"] = m_data["forwards"]
+                        p["reactions"] = m_data["reactions"]
+                        p["reaction_breakdown"] = m_data["reaction_breakdown"]
+            except Exception as exc:
+                logger.warning(f"Error during live Telethon metric batch retrieval: {exc}")
+
+    observations = track_metrics_for_posts(due_posts, as_of=ref_time)
 
     if save and observations:
         merge_metrics(observations)

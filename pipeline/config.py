@@ -94,8 +94,6 @@ SPONSORS_COLUMNS: List[str] = [
     "review_status",
     "deleted_at",
     "sponsorship_evidence",
-    "campaign_id",
-    "package_id",
     "classifications",
 ]
 

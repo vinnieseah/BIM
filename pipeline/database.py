@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -85,8 +86,6 @@ def merge_sponsors(
             "sponsors_raw": r.get("sponsors_raw") or r.get("raw_sponsors") or [],
             "scraped_at": now_iso,
             "sponsorship_evidence": r.get("sponsorship_evidence"),
-            "campaign_id": r.get("campaign_id"),
-            "package_id": r.get("package_id"),
         })
 
     merge_sql = f"""
@@ -103,9 +102,7 @@ def merge_sponsors(
         TIMESTAMP(published_at) AS published_at,
         sponsors_raw,
         TIMESTAMP(scraped_at) AS scraped_at,
-        sponsorship_evidence,
-        campaign_id,
-        package_id
+        sponsorship_evidence
       FROM UNNEST(@records)
     ) AS S
     ON T.record_id = S.record_id
@@ -113,21 +110,19 @@ def merge_sponsors(
       UPDATE SET
         sponsors_raw = S.sponsors_raw,
         sponsorship_evidence = COALESCE(S.sponsorship_evidence, T.sponsorship_evidence),
-        campaign_id = COALESCE(S.campaign_id, T.campaign_id),
-        package_id = COALESCE(S.package_id, T.package_id),
         scraped_at = S.scraped_at
     WHEN NOT MATCHED THEN
       INSERT (
         record_id, source_platform, content_type, publisher, content_url, title,
         content_text, published_at, sponsors_raw,
         scraped_at, review_status,
-        sponsorship_evidence, campaign_id, package_id
+        sponsorship_evidence
       )
       VALUES (
         S.record_id, S.source_platform, S.content_type, S.publisher, S.content_url, S.title,
         S.content_text, S.published_at, S.sponsors_raw,
         S.scraped_at, 'PENDING',
-        S.sponsorship_evidence, S.campaign_id, S.package_id
+        S.sponsorship_evidence
       )
     """
 
@@ -150,8 +145,6 @@ def merge_sponsors(
                         bigquery.ArrayQueryParameter("sponsors_raw", bigquery.enums.SqlTypeNames.STRING, r["sponsors_raw"]),
                         bigquery.ScalarQueryParameter("scraped_at", bigquery.enums.SqlTypeNames.STRING, r["scraped_at"]),
                         bigquery.ScalarQueryParameter("sponsorship_evidence", bigquery.enums.SqlTypeNames.STRING, r["sponsorship_evidence"]),
-                        bigquery.ScalarQueryParameter("campaign_id", bigquery.enums.SqlTypeNames.STRING, r["campaign_id"]),
-                        bigquery.ScalarQueryParameter("package_id", bigquery.enums.SqlTypeNames.STRING, r["package_id"]),
                     )
                     for r in rows_to_insert
                 ],
@@ -482,6 +475,11 @@ def fetch_due_metrics_posts(
         """
         for r in bq.query(query).result():
             p = dict(r)
+            url = str(p.get("content_url") or "")
+            m = re.search(r"t\.me/([^/]+)/(\d+)", url)
+            if m:
+                p["channel"] = m.group(1).lower().replace("@", "").strip()
+                p["message_id"] = int(m.group(2))
             key = str(p.get("record_id") or "")
             if key:
                 posts_by_id[key] = p
@@ -558,7 +556,7 @@ def merge_raw_telegram_posts(
         v = p.get("views")
         f = p.get("forwards")
         r = p.get("reactions") if p.get("reactions") is not None else p.get("reactions_count")
-        if v is not None or f is not None or r is not None:
+        if bool(p.get("is_sponsored", False)) and (v is not None or f is not None or r is not None):
             baseline_obs.append({
                 "record_id": f"metrics_{ch}_{mid}_baseline",
                 "post_id": post_id,

@@ -88,8 +88,6 @@ CREATE TABLE IF NOT EXISTS `asiaone-generative-ai.branded_content.sponsors` (
   review_status STRING OPTIONS(description="HITL analyst review workflow status: PENDING or COMPLETED"),
   deleted_at TIMESTAMP OPTIONS(description="Timestamp of soft-deletion; NULL for active placements"),
   sponsorship_evidence STRING OPTIONS(description="Specific disclosure phrase, badge, or tag confirming sponsorship"),
-  campaign_id STRING OPTIONS(description="Consolidated cross-publisher campaign identifier"),
-  package_id STRING OPTIONS(description="Multi-format or multi-channel commercial package bundle identifier"),
   classifications ARRAY<STRUCT<
     output_id STRING OPTIONS(description="Unique identifier for this classification instance"),
     resolved_sponsor_id STRING OPTIONS(description="Dictionary sponsor ID (SPxxxx) if mapped to registered entity"),

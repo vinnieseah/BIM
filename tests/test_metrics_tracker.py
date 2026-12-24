@@ -90,3 +90,60 @@ def test_track_metrics_for_posts_due_window():
     obs_premature = track_metrics_for_posts(posts, as_of=as_of_premature)
     assert len(obs_premature) == 0
 
+
+@pytest.mark.asyncio
+async def test_fetch_live_telegram_metrics_batch_mock(monkeypatch):
+    from pipeline.tracking.telegram import fetch_live_telegram_metrics_batch
+
+    class MockMessage:
+        def __init__(self, mid, views, forwards, reactions_results):
+            self.id = mid
+            self.views = views
+            self.forwards = forwards
+            self.reactions = type("Obj", (), {"results": reactions_results})() if reactions_results else None
+
+    class MockResult:
+        def __init__(self, emoticon, count):
+            self.reaction = type("Rx", (), {"emoticon": emoticon})()
+            self.count = count
+
+    class MockClient:
+        async def is_user_authorized(self):
+            return True
+
+        async def get_entity(self, ch):
+            return ch
+
+        async def get_messages(self, entity, ids):
+            return [
+                MockMessage(101, 1200, 5, [MockResult("👍", 10), MockResult("🔥", 4)]),
+                MockMessage(102, 3400, 12, [MockResult("❤️", 8)]),
+            ]
+
+        async def disconnect(self):
+            pass
+
+    class MockWrapper:
+        def __init__(self, **kwargs):
+            self.mock_client = MockClient()
+
+        async def get_client(self):
+            return self.mock_client
+
+        async def disconnect(self):
+            pass
+
+    monkeypatch.setattr("pipeline.ingestion.telegram.TelegramIngestionClient", MockWrapper)
+    monkeypatch.setattr("pipeline.config.TELEGRAM_API_ID", 12345)
+    monkeypatch.setattr("pipeline.config.TELEGRAM_API_HASH", "mock_hash")
+
+    res = await fetch_live_telegram_metrics_batch({"mothershipsg": [101, 102]})
+    assert ("mothershipsg", 101) in res
+    assert res[("mothershipsg", 101)]["views"] == 1200
+    assert res[("mothershipsg", 101)]["forwards"] == 5
+    assert res[("mothershipsg", 101)]["reactions"] == 14
+    assert len(res[("mothershipsg", 101)]["reaction_breakdown"]) == 2
+    assert ("mothershipsg", 102) in res
+    assert res[("mothershipsg", 102)]["views"] == 3400
+
+

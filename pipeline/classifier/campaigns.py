@@ -296,7 +296,7 @@ def run_campaign_clustering(save: bool = True, lookback_days: Optional[int] = No
 
     query = f"""
     SELECT s.record_id, s.publisher, s.source_platform, s.content_type, s.content_url,
-           s.title, s.published_at, s.sponsors_raw, s.campaign_id, s.package_id,
+           s.title, s.published_at, s.sponsors_raw,
            COALESCE(
              (SELECT c.resolved_sponsor_id FROM UNNEST(s.classifications) c WHERE c.resolved_sponsor_id IS NOT NULL AND TRIM(c.resolved_sponsor_id) != '' LIMIT 1),
              (SELECT c.normalized_sponsor FROM UNNEST(s.classifications) c WHERE c.normalized_sponsor IS NOT NULL AND TRIM(c.normalized_sponsor) != '' LIMIT 1),
@@ -320,8 +320,6 @@ def run_campaign_clustering(save: bool = True, lookback_days: Optional[int] = No
         update_sql = f"""
         UPDATE `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_SPONSORS_TABLE}` AS T
         SET
-          campaign_id = S.campaign_id,
-          package_id = S.package_id,
           classifications = ARRAY(
             SELECT AS STRUCT c.* REPLACE(
               S.campaign_id AS campaign_id,

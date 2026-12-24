@@ -262,12 +262,26 @@ def ingest_telegram(
                             rx_breakdown[em] = getattr(res, "count", 0)
                         r_cnt = sum(rx_breakdown.values())
 
+                    pub_cand = CONFIGURED_CHANNELS.get(ch_clean, ch_clean)
+                    publisher = normalize_publisher(pub_cand) or pub_cand
+                    post_url = f"https://t.me/{ch_clean}/{m.id}"
+                    is_sp, raw_sponsors, evidence, disc_type = detect_sponsorship(
+                        text=t,
+                        publisher=publisher,
+                        url=post_url,
+                    )
+
                     all_raw.append({
                         "channel": ch_clean,
                         "channel_id": getattr(m.peer_id, "channel_id", ch_clean) if hasattr(m, "peer_id") else ch_clean,
                         "message_id": m.id,
+                        "publisher": publisher,
+                        "post_url": post_url,
                         "text": t,
                         "published_at": m.date.isoformat() if getattr(m, "date", None) else None,
+                        "is_sponsored": is_sp,
+                        "sponsors_raw": raw_sponsors,
+                        "sponsorship_evidence": evidence or ("Commercial disclosure detected" if is_sp else None),
                         "views": v,
                         "forwards": f,
                         "reactions": r_cnt,

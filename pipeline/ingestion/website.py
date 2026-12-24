@@ -309,8 +309,6 @@ def process_website_item(
         "sponsorship_status": str(item.get("sponsorship_status") or "confirmed"),
         "native_post_id": item.get("native_post_id"),
         "disclosure_type": item.get("disclosure_type") or "category_tag",
-        "campaign_id": None,
-        "package_id": None,
     }
 
     return record, None
