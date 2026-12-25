@@ -22,6 +22,7 @@ BQ_RAW_DATASET = os.environ.get("BQ_RAW_DATASET", "raw_ingestion")
 BQ_SPONSORS_TABLE = os.environ.get("BQ_SPONSORS_TABLE", "sponsors")
 BQ_INDUSTRY_OUTPUT_TABLE = os.environ.get("BQ_INDUSTRY_OUTPUT_TABLE", "sponsors")
 BQ_METRICS_TABLE = os.environ.get("BQ_METRICS_TABLE", "telegram_metrics")
+BQ_TELEGRAM_METRICS_TABLE = BQ_METRICS_TABLE
 BQ_DICTIONARY_TABLE = os.environ.get("BQ_DICTIONARY_TABLE", "dictionary")
 BQ_TELEGRAM_POSTS_TABLE = os.environ.get("BQ_TELEGRAM_POSTS_TABLE", "telegram_posts")
 BQ_OPERATIONS_LOG_TABLE = os.environ.get("BQ_OPERATIONS_LOG_TABLE", "operations_log")
