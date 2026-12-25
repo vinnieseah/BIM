@@ -170,25 +170,28 @@ def extract_reactions(message: Any) -> Tuple[int, List[Dict[str, Any]]]:
     return total, breakdown
 
 
-_ARTICLE_URL_MAP: Optional[Dict[str, str]] = None
+_ARTICLE_URL_MAP: Optional[Dict[str, Dict[str, Any]]] = None
 
 
-def get_article_url_map() -> Dict[str, str]:
-    """Pre-loads or returns cached mapping of lowercase content_url -> record_id for fast O(1) linking."""
+def get_article_url_map() -> Dict[str, Dict[str, Any]]:
+    """Pre-loads or returns cached mapping of lowercase content_url -> article metadata for fast O(1) linking."""
     global _ARTICLE_URL_MAP
     if _ARTICLE_URL_MAP is None:
         try:
             from google.cloud import bigquery
             bq = get_bigquery_client(location="asia-southeast1")
-            query = f"SELECT record_id, content_url FROM `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_SPONSORS_TABLE}` WHERE deleted_at IS NULL"
+            query = f"SELECT record_id, content_url, sponsors_raw FROM `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_SPONSORS_TABLE}` WHERE deleted_at IS NULL"
             _ARTICLE_URL_MAP = {}
             for row in bq.query(query).result():
                 if row.content_url:
                     raw_u = str(row.content_url).strip().lower()
                     clean = raw_u.rstrip("/")
-                    rec_id = str(row.record_id)
-                    _ARTICLE_URL_MAP[clean] = rec_id
-                    _ARTICLE_URL_MAP[raw_u] = rec_id
+                    item = {
+                        "record_id": str(row.record_id),
+                        "sponsors_raw": list(row.sponsors_raw or []),
+                    }
+                    _ARTICLE_URL_MAP[clean] = item
+                    _ARTICLE_URL_MAP[raw_u] = item
             logger.info(f"Pre-loaded article URL map with {len(_ARTICLE_URL_MAP)} entries.")
         except Exception as e:
             logger.warning(f"Failed to pre-load article URL map: {e}")
@@ -196,27 +199,38 @@ def get_article_url_map() -> Dict[str, str]:
     return _ARTICLE_URL_MAP
 
 
-def link_website_articles(destination_urls: List[str]) -> List[str]:
-    """Resolves destination URLs against known website publisher articles using O(1) in-memory index."""
+def link_website_articles(destination_urls: List[str]) -> Tuple[List[str], List[str]]:
+    """Resolves destination URLs against known website publisher articles using O(1) in-memory index.
+    Returns (linked_article_ids, linked_sponsors).
+    """
     if not destination_urls:
-        return []
+        return [], []
 
     url_map = get_article_url_map()
     linked_ids: List[str] = []
+    linked_sponsors: List[str] = []
 
     for u in destination_urls:
         try:
             clean = u.strip().lower().rstrip("/")
             if clean in url_map:
-                linked_ids.append(url_map[clean])
+                art = url_map[clean]
+                linked_ids.append(art["record_id"])
+                for sp in art["sponsors_raw"]:
+                    if sp not in linked_sponsors:
+                        linked_sponsors.append(sp)
             p = urllib.parse.urlsplit(u)
             base = f"{p.scheme}://{p.netloc}{p.path}".lower().rstrip("/")
             if base in url_map:
-                linked_ids.append(url_map[base])
+                art = url_map[base]
+                linked_ids.append(art["record_id"])
+                for sp in art["sponsors_raw"]:
+                    if sp not in linked_sponsors:
+                        linked_sponsors.append(sp)
         except Exception:
             pass
 
-    return list(set(linked_ids))
+    return list(set(linked_ids)), linked_sponsors
 
 
 async def process_telegram_message(
@@ -268,7 +282,7 @@ async def process_telegram_message(
     forwards = int(getattr(message, "forwards", 0) or 0)
 
     # Link articles
-    linked_article_ids = link_website_articles(destination_urls)
+    linked_article_ids, linked_sponsors = link_website_articles(destination_urls)
 
     # Detect sponsorship
     is_sponsored, raw_sponsors, evidence, disc_type = detect_sponsorship(
@@ -276,6 +290,15 @@ async def process_telegram_message(
         publisher=publisher,
         url=post_url,
     )
+
+    # If linked to an active sponsored website article, inherit sponsorship
+    if not is_sponsored and linked_article_ids and linked_sponsors:
+        is_sponsored = True
+        raw_sponsors = list(linked_sponsors)
+        evidence = f"Linked active sponsored article: {linked_article_ids[0]}"
+        disc_type = "linked_sponsored_article"
+    elif is_sponsored and not raw_sponsors and linked_sponsors:
+        raw_sponsors = list(linked_sponsors)
 
     media_urls = []
     if getattr(message, "photo", None):

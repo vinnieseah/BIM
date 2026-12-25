@@ -28,6 +28,11 @@ logger = logging.getLogger("bim.sponsor_detection")
 # Explicit commercial disclosure patterns and their evidence categories
 COMMERCIAL_PATTERNS = [
     # 1. Mothership / Standard [Ad] prefix
+    (
+        r"(?i)\[\s*ad\s*\].*?subscribe\s+to\s+([a-zA-Z0-9_\-&/.\t ]+)",
+        "bracket_ad_subscribe",
+        "explicit_tag",
+    ),
     (r"(?i)\[\s*ad\s*\]", "bracket_ad", "explicit_tag"),
     (r"(?i)\[\s*advertorial\s*\]", "bracket_advertorial", "advertorial_disclosure"),
 
@@ -38,12 +43,12 @@ COMMERCIAL_PATTERNS = [
         "commercial_collaboration"
     ),
     (
-        r"(?i)produced\s+in\s+collaboration\s+with\s+([^.\n]+)",
+        r"(?im)^[^\S\r\n]*produced\s+(?:by\s+[^,\n]+?\s+)?in\s+collaboration\s+with\s+([^.\n,]+)",
         "produced_in_collaboration",
         "commercial_collaboration"
     ),
     (
-        r"(?i)(?:branded\s+content:\s*)in\s+collaboration\s+with\s+([^.\n]+)",
+        r"(?im)^[^\S\r\n]*(?:(?:this\s+post\s+(?:was|is)\s+)?(?:branded\s+content:\s*)?)in\s+collaboration\s+with\s+([^.\n,]+)",
         "in_collaboration_with",
         "commercial_collaboration"
     ),
@@ -69,12 +74,7 @@ COMMERCIAL_PATTERNS = [
 
     # 5. Partnership disclosures
     (
-        r"(?i)this\s+post\s+is\s+in\s+partnership\s+with\s+([^.\n]+)",
-        "post_in_partnership_with",
-        "commercial_partnership"
-    ),
-    (
-        r"(?i)(?:branded\s+content:\s*)in\s+partnership\s+with\s+([^.\n]+)",
+        r"(?im)^[^\S\r\n]*(?:(?:this\s+post\s+(?:was|is)\s+)?(?:branded\s+content:\s*)?)in\s+partnership\s+with\s+([^.\n,]+)",
         "in_partnership_with",
         "commercial_partnership"
     ),
@@ -89,7 +89,7 @@ COMMERCIAL_PATTERNS = [
     (r"(?i)\bpresented\s+by\s+([a-zA-Z0-9_\-&/.\t ]+?)(?=\s+(?:at|on|in|to|for)\b|\s*(?:\.|\n|\r|,|$))", "presented_by", "commercial_presenter"),
 
     # 8. Standalone sponsored label
-    (r"(?im)^[^\S\r\n]*sponsored[^\S\r\n]*$", "standalone_sponsored_label", "explicit_tag"),
+    (r"(?im)^[^\S\r\n]*sponsored\s*:?[^\S\r\n]*$", "standalone_sponsored_label", "explicit_tag"),
     (r"(?i)\[\s*sponsored\s*\]", "bracket_sponsored", "explicit_tag"),
 ]
 
@@ -106,10 +106,6 @@ def detect_sponsorship(
     """
     norm_txt = normalize_text(text)
     if not norm_txt and not url:
-        return False, [], None, None
-
-    # Exclude multi-story daily news digest roundups that mention [Ad] in sub-links
-    if re.search(r"(?i)\bgood\s+morning!\s+here\s+are\s+some\s+stories\b", norm_txt):
         return False, [], None, None
 
     combined_target = f"{norm_txt}\n{url or ''}"
@@ -156,7 +152,7 @@ def detect_sponsorship(
                     "mothership.sg", "cna.asia", "channelnewsasia.com", "straitstimes.com",
                     "businesstimes.com.sg", "asiaone.com", "mustsharenews.com", "ricemedia.co",
                     "vulcanpost.com", "8days.sg", "facebook.com", "instagram.com", "tiktok.com",
-                    "youtube.com", "linktr.ee", "google.com"
+                    "youtube.com", "linktr.ee", "google.com", "str.sg", "bt.sg", "asia1.news", "tsl.to", "shorturl.at"
                 )
                 if not any(h in netloc for h in ignored_hosts):
                     # Clean domain name to brand candidate (e.g. "scamshield.gov.sg" -> "ScamShield", "ikea.sg" -> "IKEA")
