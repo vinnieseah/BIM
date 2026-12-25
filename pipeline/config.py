@@ -12,9 +12,8 @@ from typing import Dict, List, Optional
 # Singapore Time (UTC+8)
 SGT_TZ = timezone(timedelta(hours=8))
 
-# BigQuery Project & Datasets (Unified Singapore Region: asia-southeast1)
+# BigQuery Project & Datasets
 GCP_PROJECT = os.environ.get("GCP_PROJECT", "asiaone-generative-ai")
-BQ_LOCATION = os.environ.get("BQ_LOCATION", "asia-southeast1")
 BQ_DATASET = os.environ.get("BQ_DATASET", "branded_content")
 BQ_RAW_DATASET = os.environ.get("BQ_RAW_DATASET", "raw_ingestion")
 
@@ -51,6 +50,32 @@ CONFIGURED_TELEGRAM_CHANNELS: Dict[str, str] = {
     "TheStraitsTimes": "The Straits Times",
 }
 
+# Immutable Telegram Channel IDs (channel_username -> channel_id)
+TELEGRAM_CHANNEL_IDS: Dict[str, int] = {
+    "mothershipsg": 1123464890,
+    "eight_days": 1462445864,
+    "BizTimes": 1194346770,
+    "vulcanpost": 1145904591,
+    "cnalatest": 1395859122,
+    "asiaonecom": 1246406601,
+    "mustsharenews": 1339875051,
+    "ricemedia": 1286394806,
+    "TheStraitsTimes": 1078243199,
+}
+
+# Channel ID to Publisher mapping
+TELEGRAM_ID_TO_PUBLISHER: Dict[int, str] = {
+    1123464890: "Mothership",
+    1462445864: "8days",
+    1194346770: "The Business Times",
+    1145904591: "Vulcan Post",
+    1395859122: "CNA",
+    1246406601: "AsiaOne",
+    1339875051: "MustShareNews",
+    1286394806: "RICE Media",
+    1078243199: "The Straits Times",
+}
+
 # Apify API Token Configuration
 APIFY_TOKEN_ENV_VAR = "APIFY_API_TOKEN"
 APIFY_API_TOKEN = (os.environ.get("APIFY_API_TOKEN") or os.environ.get("APIFY_TOKEN") or "").strip()
@@ -80,7 +105,7 @@ WEBSITE_PUBLISHERS: List[str] = [
     "8days",
 ]
 
-# Standard BigQuery branded_content.sponsors Table Columns (Consolidated 16 Columns)
+# Standard BigQuery branded_content.sponsors Table Columns (Consolidated)
 SPONSORS_COLUMNS: List[str] = [
     "record_id",
     "source_platform",
@@ -90,11 +115,18 @@ SPONSORS_COLUMNS: List[str] = [
     "title",
     "content_text",
     "published_at",
+    "published_end",
     "sponsors_raw",
+    "media_urls",
     "scraped_at",
-    "review_status",
-    "deleted_at",
-    "sponsorship_evidence",
+    "resolved_sponsor_id",
+    "normalized_sponsor",
+    "final_industry",
+    "confidence_score",
+    "review_flag",
+    "method",
+    "resolution_status",
+    "classified_at",
     "classifications",
 ]
 

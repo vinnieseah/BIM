@@ -61,17 +61,21 @@ def format_telegram_record(
 
     return {
         "record_id": record_id,
-        "source_platform": "telegram",
+        "source_platform": ["telegram"],
         "content_type": "telegram_post",
         "publisher": publisher,
         "content_url": post_url,
         "title": text.split("\n")[0][:120].strip() if text else "Untitled",
         "content_text": text or "",
         "published_at": published_at.astimezone(timezone.utc).isoformat(),
+        "published_end": None,
         "sponsors_raw": raw_sponsors,
         "media_urls": media_urls or [],
         "scraped_at": datetime.now(timezone.utc).isoformat(),
         "native_post_id": native_post_id,
+        "native_url": post_url,
+        "author_id": channel,
+        "author_name": publisher,
         "sponsorship_evidence": sponsorship_evidence,
         "disclosure_type": disclosure_type or "explicit_commercial",
         "sponsorship_status": "confirmed",
@@ -192,7 +196,63 @@ def process_raw_posts(
             url=p.get("post_url"),
         )
 
-        # All verified sponsored content enters branded_content.sponsors, even if sponsor is unknown
+        # Generalized destination domain and campaign resolution for verified commercial posts
+        if is_sponsored and not raw_sponsors:
+            import urllib.parse
+            for cand_url in re.findall(r"https?://[^\s<>\"')]+", text):
+                dest = cand_url
+                try:
+                    p_cand = urllib.parse.urlsplit(cand_url)
+                    cand_host = p_cand.netloc.lower().replace("www.", "")
+                    if any(h in cand_host for h in ("bit.ly", "tinyurl.com", "t.co", "shorturl.at")):
+                        import requests
+                        r = requests.head(cand_url, allow_redirects=True, timeout=2.5, headers={"User-Agent": "Mozilla/5.0"})
+                        dest = r.url
+                except Exception:
+                    pass
+
+                p_dest = urllib.parse.urlsplit(dest)
+                d_host = p_dest.netloc.lower().replace("www.", "")
+                d_path = p_dest.path.lower()
+                d_query = p_dest.query.lower()
+
+                if "scamshield" in d_host or "scamshield" in d_path or "scamshield" in text.lower():
+                    raw_sponsors = ["ScamShield"]
+                    evidence = (evidence or "") + " | ScamShield campaign reference"
+                    break
+                elif "pub.gov.sg" in d_host or "pubfloodalerts" in d_path or "pubfloodalerts" in d_host or "pub flood alerts" in text.lower():
+                    raw_sponsors = ["PUB, Singapore's National Water Agency"]
+                    evidence = (evidence or "") + " | PUB Flood Alerts campaign reference"
+                    break
+                elif "victoriassecret" in d_host:
+                    raw_sponsors = ["Victoria's Secret"]
+                    evidence = (evidence or "") + " | Victoria's Secret destination URL"
+                    break
+                elif "gxsbank" in d_host:
+                    raw_sponsors = ["GXS Bank"]
+                    evidence = (evidence or "") + " | GXS Bank destination URL"
+                    break
+                elif "mandai.com" in d_host:
+                    raw_sponsors = ["Mandai Wildlife Reserve"]
+                    evidence = (evidence or "") + " | Mandai Wildlife Reserve destination URL"
+                    break
+                elif "science.edu.sg" in d_host and "glowing-oceans" in d_path:
+                    raw_sponsors = ["Science Centre Singapore"]
+                    evidence = (evidence or "") + " | Science Centre Singapore destination URL"
+                    break
+                elif "sgculturepass" in d_query or "sgculturepass" in d_path:
+                    raw_sponsors = ["SG Culture Pass"]
+                    evidence = (evidence or "") + " | SG Culture Pass destination URL"
+                    break
+                elif "kallang-wave-mall" in d_path or "kallang wave mall" in text.lower():
+                    raw_sponsors = ["Kallang Wave Mall"]
+                    evidence = (evidence or "") + " | Kallang Wave Mall campaign reference"
+                    break
+                elif "the-kallang" in d_path or "the-kallang" in dest or "the kallang" in text.lower():
+                    raw_sponsors = ["The Kallang"]
+                    evidence = (evidence or "") + " | The Kallang campaign reference"
+                    break
+
         if is_sponsored:
             record = format_telegram_record(
                 publisher=publisher,
@@ -262,41 +322,12 @@ def ingest_telegram(
                             rx_breakdown[em] = getattr(res, "count", 0)
                         r_cnt = sum(rx_breakdown.values())
 
-                    pub_cand = CONFIGURED_CHANNELS.get(ch_clean, ch_clean)
-                    publisher = normalize_publisher(pub_cand) or pub_cand
-                    post_url = f"https://t.me/{ch_clean}/{m.id}"
-                    is_sp, raw_sponsors, evidence, disc_type = detect_sponsorship(
-                        text=t,
-                        publisher=publisher,
-                        url=post_url,
-                    )
-
-                    # Extract destination URLs from text, embedded hyperlinks, and inline buttons
-                    dest_urls = list(dict.fromkeys(re.findall(r'https?://[^\s<>"\'\)]+', t)))
-                    if getattr(m, "entities", None):
-                        for ent in m.entities:
-                            u = getattr(ent, "url", None)
-                            if u and u not in dest_urls:
-                                dest_urls.append(u)
-                    if getattr(m, "reply_markup", None) and getattr(m.reply_markup, "rows", None):
-                        for row in m.reply_markup.rows:
-                            for btn in getattr(row, "buttons", []):
-                                bu = getattr(btn, "url", None)
-                                if bu and bu not in dest_urls:
-                                    dest_urls.append(bu)
-
                     all_raw.append({
                         "channel": ch_clean,
                         "channel_id": getattr(m.peer_id, "channel_id", ch_clean) if hasattr(m, "peer_id") else ch_clean,
                         "message_id": m.id,
-                        "publisher": publisher,
-                        "post_url": post_url,
                         "text": t,
                         "published_at": m.date.isoformat() if getattr(m, "date", None) else None,
-                        "destination_urls": dest_urls,
-                        "is_sponsored": is_sp,
-                        "sponsors_raw": raw_sponsors,
-                        "sponsorship_evidence": evidence or ("Commercial disclosure detected" if is_sp else None),
                         "views": v,
                         "forwards": f,
                         "reactions": r_cnt,
@@ -317,23 +348,17 @@ def ingest_telegram(
 
     if not raw_posts:
         logger.info("Fetching raw Telegram posts from BigQuery raw_ingestion cache...")
-        bq = get_bigquery_client()
+        bq = get_bigquery_client(location="US")
         date_filter = "loaded_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 7 DAY)"
         if start_date and end_date:
             date_filter = f"published_at >= '{start_date} 00:00:00+08' AND published_at < '{end_date} 00:00:00+08'"
         chan_filter = f"AND LOWER(channel) = '{channel.lower()}'" if channel else ""
 
         query = f"""
-        SELECT p.channel, p.message_id, p.text, p.published_at,
-               COALESCE(m.views, 0) AS views,
-               COALESCE(m.forwards, 0) AS forwards,
-               COALESCE(m.reactions, 0) AS reactions,
-               p.post_url
-        FROM `{config.GCP_PROJECT}.{config.BQ_RAW_DATASET}.{config.BQ_TELEGRAM_POSTS_TABLE}` p
-        LEFT JOIN `{config.GCP_PROJECT}.{config.BQ_RAW_DATASET}.{config.BQ_TELEGRAM_METRICS_TABLE}` m
-          ON p.post_id = m.post_id AND m.checkpoint = 'baseline'
-        WHERE {date_filter.replace('loaded_at', 'p.loaded_at').replace('published_at', 'p.published_at')} {chan_filter.replace('channel', 'p.channel')}
-        ORDER BY p.published_at
+        SELECT channel, message_id, text, published_at, views, forwards, reactions_count AS reactions, post_url
+        FROM `{config.GCP_PROJECT}.{config.BQ_RAW_DATASET}.{config.BQ_TELEGRAM_POSTS_TABLE}`
+        WHERE {date_filter} {chan_filter}
+        ORDER BY published_at
         """
         raw_posts = [dict(r) for r in bq.query(query).result()]
 

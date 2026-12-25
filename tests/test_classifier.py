@@ -20,18 +20,21 @@ def mock_dictionary() -> SponsorDictionary:
             "true_name": "DBS Bank",
             "primary_industry": "Financial Services (Banking, Insurance, FinTech)",
             "aliases": ["DBS", "POSB", "DBS Singapore"],
+            "combined_name_pool": ["DBS Bank", "DBS", "POSB"],
         },
         {
             "sponsor_id": "sp_grab",
             "true_name": "Grab",
             "primary_industry": "Technology & Telecommunications",
             "aliases": ["Grab Singapore", "GrabMart", "GrabFood"],
+            "combined_name_pool": ["Grab", "Grab Singapore"],
         },
         {
             "sponsor_id": "sp_starbucks",
             "true_name": "Starbucks",
             "primary_industry": "Food & Beverage",
             "aliases": ["Starbucks Coffee", "Starbucks Singapore"],
+            "combined_name_pool": ["Starbucks", "Starbucks Coffee"],
         },
     ])
     return load_dictionary(df)
@@ -75,21 +78,12 @@ def test_unresolved_sponsor_routes_to_review(mock_dictionary):
     assert res["confidence_score"] < 0.85
 
 
-def test_tier_2_guarded_fuzzy_match(mock_dictionary):
-    # "Starbucks Coff" has fuzzy similarity 93.3% >= 92% with "Starbucks Coffee"
-    res = classify_sponsor("Starbucks Coff", mock_dictionary, ai_fallback=False)
-    assert res["normalized_sponsor"] == "Starbucks"
-    assert res["confidence_score"] >= 0.92
-    assert "Tier 2" in res["method"]
-    assert res["review_flag"] == "No Review"
-
-
 def test_fuzzy_candidate_without_ai_does_not_auto_accept(mock_dictionary):
-    # "Starbucks Cafe" has fuzzy similarity 86.7% with "Starbucks Coffee" (< 92% threshold),
-    # so without AI verification, it must NOT auto-accept and must route to Tier 4 review.
-    res = classify_sponsor("Starbucks Cafe", mock_dictionary, ai_fallback=False)
+    # "Starbucks Coff" has fuzzy similarity >= 85 with "Starbucks Coffee",
+    # but without AI verification, it must NOT auto-accept.
+    res = classify_sponsor("Starbucks Coff", mock_dictionary, ai_fallback=False)
     assert res["review_flag"] == "Resolve"
-    assert "Tier 4" in res["method"]
+    assert "Tier 5" in res["method"]
 
 
 def test_fuzzy_candidate_with_ai_verification(mock_dictionary, monkeypatch):
@@ -104,9 +98,9 @@ def test_fuzzy_candidate_with_ai_verification(mock_dictionary, monkeypatch):
 
     monkeypatch.setattr("pipeline.classifier.classify.verify_candidate_match", mock_verify)
     res = classify_sponsor(
-        "Starbucks Cafe",
+        "Starbucks Coff",
         mock_dictionary,
-        title="1-for-1 beverage at Starbucks Cafe",
+        title="1-for-1 beverage at Starbucks Coff",
         content_text="Visit any store for promotion",
         ai_fallback=True,
     )
@@ -136,7 +130,7 @@ def test_campaign_and_package_clustering():
         {
             "record_id": "rec_1",
             "publisher": "Mothership",
-            "source_platform": "website",
+            "source_platform": ["website"],
             "title": "Stand to win DBS Millionaire Lucky Draw this December",
             "published_at": "2026-12-15T10:00:00Z",
             "sponsors_raw": ["DBS Bank"],
@@ -145,7 +139,7 @@ def test_campaign_and_package_clustering():
         {
             "record_id": "rec_2",
             "publisher": "Mothership",
-            "source_platform": "telegram",
+            "source_platform": ["telegram"],
             "title": "[Ad] DBS Millionaire Lucky Draw gives away $100,000",
             "published_at": "2026-12-16T12:00:00Z",
             "sponsors_raw": ["DBS Bank"],
@@ -155,7 +149,7 @@ def test_campaign_and_package_clustering():
         {
             "record_id": "rec_3",
             "publisher": "AsiaOne",
-            "source_platform": "website",
+            "source_platform": ["website"],
             "title": "DBS digital transformation expands in regional markets",
             "published_at": "2026-12-20T14:00:00Z",
             "sponsors_raw": ["DBS Bank"],
@@ -179,50 +173,153 @@ def test_campaign_and_package_clustering():
     assert r3["package_id"] is None
 
 
-def test_campaign_flight_window_max_days_guard():
+def test_multi_sponsor_independent_classification(mock_dictionary):
+    from pipeline.classifier.classify import classify_record
+    record = {
+        "record_id": "rec_multi_1",
+        "publisher": "AsiaOne",
+        "title": "Grab and DBS team up for cashback festival",
+        "content_text": "Enjoy great discounts when paying with DBS on GrabFood",
+        "content_url": "https://asiaone.com/grab-dbs-promo",
+        "sponsors_raw": ["Grab Singapore", "DBS Bank"],
+    }
+    outputs = classify_record(record, mock_dictionary, ai_fallback=False)
+    assert len(outputs) == 2
+    out_grab = next(o for o in outputs if o["normalized_sponsor"] == "Grab")
+    out_dbs = next(o for o in outputs if o["normalized_sponsor"] == "DBS Bank")
+
+    assert out_grab["resolved_sponsor_id"] == "sp_grab"
+    assert out_grab["final_industry"] == "Technology & Telecommunications"
+    assert out_grab["confidence_score"] == 1.0
+
+    assert out_dbs["resolved_sponsor_id"] == "sp_dbs"
+    assert out_dbs["final_industry"] == "Financial Services (Banking, Insurance, FinTech)"
+    assert out_dbs["confidence_score"] == 1.0
+
+
+def test_auto_learning_7_safety_criteria(mock_dictionary):
+    from pipeline.classifier.classify import check_auto_learning_safety
+
+    # Safe commercial sponsor
+    safe, msg = check_auto_learning_safety("Shopee Singapore", "Retail & E-Commerce", 0.95, mock_dictionary)
+    assert safe is True
+
+    # Criterion 1: Low confidence (< 0.90) fails
+    safe, msg = check_auto_learning_safety("Shopee Singapore", "Retail & E-Commerce", 0.85, mock_dictionary)
+    assert safe is False
+    assert "below auto-learn threshold" in msg
+
+    # Criterion 2: Publisher brand fails
+    safe, msg = check_auto_learning_safety("Mothership", "Entertainment, Media & Gaming", 0.99, mock_dictionary)
+    assert safe is False
+    assert "publisher/editorial blacklist" in msg
+
+    # Criterion 3: Generic descriptor fails
+    safe, msg = check_auto_learning_safety("Government Partner", "Government & Public Sector", 0.95, mock_dictionary)
+    assert safe is False
+    assert "generic descriptor" in msg
+
+    # Criterion 4: Invalid/empty name fails
+    safe, msg = check_auto_learning_safety("12345", "Retail & E-Commerce", 0.95, mock_dictionary)
+    assert safe is False
+    assert "lacks valid alphanumeric content" in msg
+
+    # Criterion 5: Collision with existing dictionary key fails
+    safe, msg = check_auto_learning_safety("DBS", "Financial Services (Banking, Insurance, FinTech)", 0.95, mock_dictionary)
+    assert safe is False
+    assert "collides" in msg
+
+    # Criterion 6: Invalid canonical industry fails
+    safe, msg = check_auto_learning_safety("Valid Brand", "Non-Existent Industry", 0.95, mock_dictionary)
+    assert safe is False
+    assert "not in CANONICAL_INDUSTRIES" in msg
+
+
+def test_stage_3_grounded_gemini_actions(mock_dictionary, monkeypatch):
+    # Mock verify_sponsor_with_gemini returning MATCH_EXISTING
+    def mock_gemini_match(*args, **kwargs):
+        return {
+            "action": "MATCH_EXISTING",
+            "matched_sponsor_id": "sp_dbs",
+            "canonical_brand_name": "DBS Bank",
+            "primary_industry": "Financial Services (Banking, Insurance, FinTech)",
+            "confidence": 0.92,
+            "reasoning": "Unlisted alias DBS SG matches DBS Bank",
+        }
+
+    monkeypatch.setattr("pipeline.classifier.classify.verify_sponsor_with_gemini", mock_gemini_match)
+    res = classify_sponsor("DBS SG Unlisted", mock_dictionary, ai_fallback=True)
+    assert res["resolved_sponsor_id"] == "sp_dbs"
+    assert res["normalized_sponsor"] == "DBS Bank"
+    assert "Stage 3: Grounded Match" in res["method"]
+    assert res["confidence_score"] == 0.92
+
+    # Mock verify_sponsor_with_gemini returning REVIEW
+    def mock_gemini_review(*args, **kwargs):
+        return {
+            "action": "REVIEW",
+            "matched_sponsor_id": None,
+            "canonical_brand_name": "Ambiguous Brand",
+            "primary_industry": None,
+            "confidence": 0.50,
+            "reasoning": "Inconclusive promotional context",
+        }
+
+    monkeypatch.setattr("pipeline.classifier.classify.verify_sponsor_with_gemini", mock_gemini_review)
+    res_rev = classify_sponsor("Ambiguous Brand", mock_dictionary, ai_fallback=True)
+    assert res_rev["resolved_sponsor_id"] is None
+    assert res_rev["review_flag"] == "Resolve"
+
+
+def test_multi_sponsor_campaign_and_package_clustering():
     from pipeline.classifier.campaigns import cluster_campaigns_and_packages
-    # Three placements with same title and sponsor spaced 12 days apart:
-    # Day 0, Day 12, Day 24.
-    # Day 0 to Day 24 is 24 days > max_flight_days (21).
-    # Transitive chaining must NOT merge Day 0 and Day 24 into a single infinite flight.
     recs = [
+        # Multi-sponsor placement rec_m1 containing Grab and DBS
         {
-            "record_id": "flight_day0",
+            "record_id": "rec_m1",
+            "output_id": "out_grab_1",
             "publisher": "Mothership",
-            "source_platform": "website",
-            "title": "Four Star Year End Furniture Fair",
-            "published_at": "2026-11-01T10:00:00Z",
-            "sponsors_raw": ["Four Star Industries"],
-            "content_url": "https://mothership.sg/fourstar-1",
+            "source_platform": ["website"],
+            "title": "GrabFood Year-End Feast with DBS cards discount",
+            "published_at": "2026-12-10T10:00:00Z",
+            "resolved_sponsor": "Grab",
+            "content_url": "https://mothership.sg/grab-dbs-feast",
         },
         {
-            "record_id": "flight_day12",
+            "record_id": "rec_m1",
+            "output_id": "out_dbs_1",
             "publisher": "Mothership",
-            "source_platform": "website",
-            "title": "Four Star Year End Furniture Fair",
-            "published_at": "2026-11-13T10:00:00Z",
-            "sponsors_raw": ["Four Star Industries"],
-            "content_url": "https://mothership.sg/fourstar-2",
+            "source_platform": ["website"],
+            "title": "GrabFood Year-End Feast with DBS cards discount",
+            "published_at": "2026-12-10T10:00:00Z",
+            "resolved_sponsor": "DBS Bank",
+            "content_url": "https://mothership.sg/grab-dbs-feast",
         },
+        # Second Grab placement sharing "Year-End Feast" campaign evidence
         {
-            "record_id": "flight_day30",
+            "record_id": "rec_g2",
+            "output_id": "out_grab_2",
             "publisher": "Mothership",
-            "source_platform": "website",
-            "title": "Four Star Year End Furniture Fair",
-            "published_at": "2026-12-05T10:00:00Z",
-            "sponsors_raw": ["Four Star Industries"],
-            "content_url": "https://mothership.sg/fourstar-3",
+            "source_platform": ["telegram"],
+            "title": "[Ad] GrabFood Year-End Feast deals up to 50% off",
+            "published_at": "2026-12-12T12:00:00Z",
+            "resolved_sponsor": "Grab",
+            "content_url": "https://t.me/mothershipsg/555",
         },
     ]
 
-    clustered = cluster_campaigns_and_packages(recs, max_flight_days=21)
-    r_d0 = next(r for r in clustered if r["record_id"] == "flight_day0")
-    r_d12 = next(r for r in clustered if r["record_id"] == "flight_day12")
-    r_d30 = next(r for r in clustered if r["record_id"] == "flight_day30")
+    clustered = cluster_campaigns_and_packages(recs)
+    m1_grab = next(r for r in clustered if r["output_id"] == "out_grab_1")
+    m1_dbs = next(r for r in clustered if r["output_id"] == "out_dbs_1")
+    g2_grab = next(r for r in clustered if r["output_id"] == "out_grab_2")
 
-    # Day 0 and Day 12 are within 12 days -> same campaign
-    assert r_d0["campaign_id"] == r_d12["campaign_id"]
-    # Day 30 is 22 days after Day 12 and 34 days after Day 0 -> distinct flight / cannot be chained
-    assert r_d30["campaign_id"] != r_d0["campaign_id"]
+    # Grab items cluster together
+    assert m1_grab["campaign_id"] is not None
+    assert m1_grab["campaign_id"] == g2_grab["campaign_id"]
+    assert m1_grab["package_id"] == g2_grab["package_id"]
+
+    # DBS item in rec_m1 is standalone because DBS has no other placement with this campaign
+    assert m1_dbs["campaign_id"] is None
+    assert m1_dbs["package_id"] is None
 
 

@@ -20,11 +20,7 @@ from typing import Any, Dict, List, Optional
 from pipeline import config
 from pipeline.classifier.campaigns import run_campaign_clustering
 from pipeline.classifier.classify import classify_pending
-from pipeline.database import (
-    get_bigquery_client,
-    log_operation_event,
-    reconcile_telegram_article_links,
-)
+from pipeline.database import get_bigquery_client, log_operation_event
 from pipeline.ingestion.telegram import ingest_telegram, process_raw_posts
 from pipeline.ingestion.website import ingest_website
 from pipeline.tracking.telegram import track_telegram_metrics
@@ -120,7 +116,7 @@ def audit_historical_telegram(
 
     # 1. Fetch raw messages from raw_ingestion
     raw_query = f"""
-    SELECT channel, message_id, text, published_at, post_url
+    SELECT channel, message_id, text, published_at, views, forwards, reactions_count AS reactions, post_url
     FROM `{config.GCP_PROJECT}.{config.BQ_RAW_DATASET}.{config.BQ_TELEGRAM_POSTS_TABLE}`
     WHERE text IS NOT NULL AND TRIM(text) != ''
       {start_clause} {end_clause} {chan_raw_clause}
@@ -132,9 +128,9 @@ def audit_historical_telegram(
     # 2. Fetch existing BigQuery production records
     bq_query = f"""
     SELECT record_id, publisher, content_url, title, content_text, published_at,
-           sponsors_raw, sponsorship_evidence
+           sponsors_raw, sponsorship_evidence, native_post_id
     FROM `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_SPONSORS_TABLE}`
-    WHERE source_platform = 'telegram'
+    WHERE 'telegram' IN UNNEST(source_platform)
       AND deleted_at IS NULL
       {start_clause} {end_clause} {chan_pub_clause}
     ORDER BY published_at
@@ -216,8 +212,6 @@ def main() -> int:
                 save=save,
             )
             total_website = len(website_records)
-            if save:
-                reconcile_telegram_article_links()
 
         # 2. Telegram Ingestion
         if args.mode in ("all", "weekly", "telegram"):

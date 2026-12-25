@@ -25,32 +25,16 @@ GLOBAL_DATA_VERSION = 1
 
 # Base Physical Table Subquery - Direct physical queries against consolidated branded_content.sponsors
 PHYSICAL_DASHBOARD_CONTENT = f"""(
-WITH parent_lookup AS (
-  SELECT
-    child.sponsor_id AS child_sponsor_id,
-    [p.sponsor_id] AS parent_ids,
-    [COALESCE(NULLIF(TRIM(p.true_name), ''), p.sponsor_id)] AS parent_names,
-    [STRUCT(
-      p.sponsor_id,
-      NULLIF(TRIM(p.true_name), '') AS true_name,
-      p.primary_industry,
-      'OWNED_BY' AS relationship_type
-    )] AS parents,
-    p.sponsor_id AS parent_sponsor_id,
-    COALESCE(NULLIF(TRIM(p.true_name), ''), p.sponsor_id) AS parent_sponsor_name,
-    p.primary_industry AS parent_primary_industry
-  FROM `{PROJECT_ID}.{DATASET_ID}.dictionary` AS child
-  INNER JOIN `{PROJECT_ID}.{DATASET_ID}.dictionary` AS p
-    ON child.parent_sponsor_id = p.sponsor_id
-  WHERE child.parent_sponsor_id IS NOT NULL AND TRIM(child.parent_sponsor_id) != ''
-)
 SELECT
     s.record_id,
+    s.record_id AS output_id,
+    s.record_id AS content_id,
+    s.source_platform,
     s.source_platform AS source_platform_raw,
+    s.source_platform AS platform,
     CASE
-        WHEN s.source_platform = 'telegram' THEN 'Telegram'
-        WHEN s.source_platform = 'website' THEN 'Website'
-        WHEN s.source_platform IN ('facebook', 'instagram', 'threads', 'whatsapp', 'messenger', 'audience_network') OR s.content_type = 'meta_ad' THEN 'Meta Ads'
+        WHEN LOWER(COALESCE(s.source_platform, '')) = 'telegram' THEN 'Telegram'
+        WHEN LOWER(COALESCE(s.source_platform, '')) = 'website' THEN 'Website'
         ELSE 'Other'
     END AS dashboard_platform,
     s.content_type,
@@ -60,35 +44,42 @@ SELECT
         ELSE s.publisher
     END AS publisher,
     s.content_url,
+    s.content_url AS url,
     s.title,
     s.content_text,
+    s.content_text AS body_text,
+    CAST(NULL AS STRING) AS summary,
+    s.sponsorship_evidence,
+    s.sponsorship_evidence AS disclosure_text,
     s.published_at,
     DATE(s.published_at, 'Asia/Singapore') AS published_date,
     DATETIME(s.published_at, 'Asia/Singapore') AS published_datetime_sgt,
     CAST(NULL AS TIMESTAMP) AS published_end,
     s.sponsors_raw,
     CAST([] AS ARRAY<STRUCT<related_record_id STRING, related_url STRING, platform STRING, publisher STRING, relationship_type STRING, discovery_method STRING, title STRING, discovered_at TIMESTAMP>>) AS related_content,
-    CAST(NULL AS STRING) AS media_urls,
+    CAST('' AS STRING) AS media_urls,
     0 AS media_count,
     s.scraped_at,
+    s.scraped_at AS created_at,
     s.review_status,
     s.deleted_at,
     CAST(NULL AS STRING) AS deleted_by,
     CAST(NULL AS STRING) AS deletion_reason,
 
-    s.record_id AS native_post_id,
-    s.content_url AS native_url,
+    CAST(NULL AS STRING) AS native_post_id,
+    CAST(NULL AS STRING) AS native_url,
     CAST(NULL AS STRING) AS author_id,
     CAST(NULL AS STRING) AS author_name,
-    s.sponsorship_evidence,
     CAST(NULL AS STRING) AS disclosure_type,
-    io.campaign_id AS campaign_id,
-    io.package_id AS package_id,
+    io.campaign_id,
+    io.package_id,
 
     -- Classification & Taxonomy Fields
     io.output_id,
+    io.output_id AS classification_output_id,
     io.resolved_sponsor_id,
     COALESCE(NULLIF(TRIM(d.true_name), ''), io.normalized_sponsor) AS normalized_sponsor,
+    COALESCE(NULLIF(TRIM(d.true_name), ''), io.normalized_sponsor) AS resolved_sponsor,
     CASE
         WHEN NULLIF(TRIM(d.primary_industry), '') IS NOT NULL AND d.primary_industry NOT IN ('nan', 'none', 'null', 'Unclassified') THEN d.primary_industry
         WHEN io.final_industry IN ('nan', 'none', 'null', 'Unclassified') THEN NULL
@@ -97,31 +88,34 @@ SELECT
     io.confidence_score,
     io.method,
     io.review_flag,
+    io.resolution_status,
     io.processed_at,
+    io.processed_at AS classified_at,
     FALSE AS is_event,
     'COMPANY' AS entity_type,
     CAST(NULL AS STRING) AS legal_name,
     CAST(NULL AS STRING) AS sub_industry,
     'VERIFIED' AS verification_status,
-    IFNULL(pl.parent_ids, CAST([] AS ARRAY<STRING>)) AS parent_ids,
-    IFNULL(pl.parent_names, CAST([] AS ARRAY<STRING>)) AS parent_names,
-    IFNULL(
-      pl.parents,
+    IF(d.parent_sponsor_id IS NOT NULL, [d.parent_sponsor_id], CAST([] AS ARRAY<STRING>)) AS parent_ids,
+    IF(parent_d.true_name IS NOT NULL, [parent_d.true_name], CAST([] AS ARRAY<STRING>)) AS parent_names,
+    IF(
+      d.parent_sponsor_id IS NOT NULL,
+      [STRUCT(d.parent_sponsor_id AS sponsor_id, parent_d.true_name AS true_name, parent_d.primary_industry AS primary_industry, 'OWNED_BY' AS relationship_type)],
       CAST([] AS ARRAY<STRUCT<sponsor_id STRING, true_name STRING, primary_industry STRING, relationship_type STRING>>)
     ) AS parents,
-    pl.parent_sponsor_id AS subsumed_under_id,
-    (pl.parent_sponsor_id IS NOT NULL AND TRIM(pl.parent_sponsor_id) != '') AS sponsor_is_child,
-    pl.parent_sponsor_id,
-    pl.parent_sponsor_name,
-    pl.parent_primary_industry,
+    d.parent_sponsor_id AS subsumed_under_id,
+    (d.parent_sponsor_id IS NOT NULL) AS sponsor_is_child,
+    d.parent_sponsor_id AS parent_sponsor_id,
+    parent_d.true_name AS parent_sponsor_name,
+    parent_d.primary_industry AS parent_primary_industry,
 
     -- Dashboard Compatibility Fields
     s.content_type AS display_format,
     s.content_type AS format,
-    pl.parent_sponsor_id AS reporting_group_id,
-    pl.parent_sponsor_name AS reporting_group_name,
-    IFNULL(pl.parent_ids, CAST([] AS ARRAY<STRING>)) AS reporting_group_ids,
-    IFNULL(pl.parent_names, CAST([] AS ARRAY<STRING>)) AS reporting_group_names,
+    d.parent_sponsor_id AS reporting_group_id,
+    parent_d.true_name AS reporting_group_name,
+    IF(d.parent_sponsor_id IS NOT NULL, [d.parent_sponsor_id], CAST([] AS ARRAY<STRING>)) AS reporting_group_ids,
+    IF(parent_d.true_name IS NOT NULL, [parent_d.true_name], CAST([] AS ARRAY<STRING>)) AS reporting_group_names,
     CAST(NULL AS STRING) AS meta_ad_id,
     CAST(NULL AS STRING) AS page_name,
     FALSE AS is_active,
@@ -129,19 +123,19 @@ SELECT
     CAST(NULL AS DATE) AS effective_end_date,
     CAST(NULL AS INT64) AS campaign_duration_days
 FROM `{PROJECT_ID}.{DATASET_ID}.sponsors` s
-CROSS JOIN UNNEST(
+LEFT JOIN UNNEST(
   IF(s.classifications IS NOT NULL AND ARRAY_LENGTH(s.classifications) > 0,
      s.classifications,
      [STRUCT(
-       s.record_id AS output_id,
+       CAST(NULL AS STRING) AS output_id,
        CAST(NULL AS STRING) AS resolved_sponsor_id,
-       'Unresolved Sponsor' AS normalized_sponsor,
+       CAST(NULL AS STRING) AS normalized_sponsor,
        CAST(NULL AS STRING) AS final_industry,
-       0.0 AS confidence_score,
-       'Resolve' AS review_flag,
-       'Unclassified' AS method,
-       'UNRESOLVED' AS resolution_status,
-       s.scraped_at AS processed_at,
+       CAST(NULL AS FLOAT64) AS confidence_score,
+       CAST(NULL AS STRING) AS review_flag,
+       CAST(NULL AS STRING) AS method,
+       CAST(NULL AS STRING) AS resolution_status,
+       CAST(NULL AS TIMESTAMP) AS processed_at,
        CAST(NULL AS STRING) AS campaign_id,
        CAST(NULL AS STRING) AS package_id
      )]
@@ -149,8 +143,8 @@ CROSS JOIN UNNEST(
 ) io
 LEFT JOIN `{PROJECT_ID}.{DATASET_ID}.dictionary` d
   ON io.resolved_sponsor_id = d.sponsor_id
-LEFT JOIN parent_lookup pl
-  ON io.resolved_sponsor_id = pl.child_sponsor_id
+LEFT JOIN `{PROJECT_ID}.{DATASET_ID}.dictionary` parent_d
+  ON d.parent_sponsor_id = parent_d.sponsor_id
 WHERE s.deleted_at IS NULL
 )"""
 
@@ -335,6 +329,7 @@ class BigQueryDataService:
 
     def __init__(self):
         self.client = self._init_client()
+        self.client_us = self.client
         self._dict_cache = None
         self._dict_cache_time = 0
         self._dict_cache_mtime = None
@@ -371,8 +366,7 @@ class BigQueryDataService:
             d.primary_industry,
             ARRAY_TO_STRING(d.aliases, ' | ') as aliases_str,
             d.aliases,
-            ARRAY_CONCAT([d.true_name], IFNULL(d.aliases, CAST([] AS ARRAY<STRING>))) AS combined_name_pool,
-            NULLIF(TRIM(d.parent_sponsor_id), '') AS parent_sponsor_id,
+            d.parent_sponsor_id,
             d.updated_at
         FROM {DICTIONARY_TABLE} AS d
         """
@@ -381,18 +375,19 @@ class BigQueryDataService:
             id_to_entry = {r.sponsor_id: r for r in rows if getattr(r, "sponsor_id", None)}
             dict_list = []
             for r in rows:
-                clean_pid = str(getattr(r, "parent_sponsor_id", None) or "").strip()
+                pid = str(getattr(r, "parent_sponsor_id", None) or "").strip() or None
                 parents_struct = []
                 parent_ids = []
                 parent_names = []
+                first_pid = None
                 first_pname = ""
-                if clean_pid and clean_pid != r.sponsor_id and clean_pid in id_to_entry:
-                    parent_row = id_to_entry[clean_pid]
-                    pname = parent_row.true_name or clean_pid
+                if pid and pid != r.sponsor_id and pid in id_to_entry:
+                    parent_row = id_to_entry[pid]
+                    pname = parent_row.true_name or pid
                     pind = parent_row.primary_industry or ""
                     parents_struct.append({
-                        "sponsor_id": clean_pid,
-                        "parent_sponsor_id": clean_pid,
+                        "sponsor_id": pid,
+                        "parent_sponsor_id": pid,
                         "true_name": pname,
                         "name": pname,
                         "primary_industry": pind,
@@ -400,11 +395,13 @@ class BigQueryDataService:
                         "verification_status": "VERIFIED",
                         "supporting_evidence": "",
                     })
-                    parent_ids = [clean_pid]
+                    parent_ids = [pid]
                     parent_names = [pname]
+                    first_pid = pid
                     first_pname = pname
 
-                first_pid = parent_ids[0] if parent_ids else None
+                aliases_list = list(r.aliases or [])
+                combined_pool = list(dict.fromkeys([r.true_name] + aliases_list))
 
                 dict_list.append({
                     "sponsor_id": r.sponsor_id,
@@ -412,8 +409,8 @@ class BigQueryDataService:
                     "canonical_name": r.true_name or "",
                     "primary_industry": r.primary_industry or "",
                     "aliases": r.aliases_str or "",
-                    "aliases_list": r.aliases or [],
-                    "combined_pool": r.combined_name_pool or [],
+                    "aliases_list": aliases_list,
+                    "combined_pool": combined_pool,
                     "subsumed_under_id": first_pid,
                     "parent_sponsor_id": first_pid or "",
                     "parent_sponsor_name": first_pname,
@@ -448,8 +445,8 @@ class BigQueryDataService:
         try:
             sql = f"""
             INSERT INTO {AUDIT_LOG_TABLE}
-            (event_id, event_type, actor, status, target_id, affected_record_ids, details, timestamp)
-            VALUES (@audit_id, @event_type, @actor, 'AUDIT', @sponsor_id, @record_ids, SAFE.PARSE_JSON(@details_json), CURRENT_TIMESTAMP())
+            (event_id, event_type, actor, status, target_id, affected_record_ids, details_json, timestamp)
+            VALUES (@audit_id, @event_type, @actor, 'AUDIT', @sponsor_id, @record_ids, @details_json, CURRENT_TIMESTAMP())
             """
             cfg = bigquery.QueryJobConfig(query_parameters=[
                 bigquery.ScalarQueryParameter("audit_id", "STRING", str(uuid.uuid4())),
@@ -459,7 +456,8 @@ class BigQueryDataService:
                 bigquery.ArrayQueryParameter("record_ids", "STRING", list(affected_record_ids or [])),
                 bigquery.ScalarQueryParameter("details_json", "STRING", json.dumps(details or {}, default=str)),
             ])
-            self.client.query(sql, job_config=cfg).result()
+            us_client = getattr(self, "client_us", self.client)
+            us_client.query(sql, job_config=cfg).result()
         except Exception as exc:
             print(f"[AUDIT_LOG] Warning logging {event_type}: {exc}")
 
@@ -1346,14 +1344,14 @@ class BigQueryDataService:
                 FALSE AS is_event,
                 CAST(NULL AS STRING) AS legal_name,
                 CAST(NULL AS STRING) AS sub_industry,
-                NULLIF(TRIM(d.parent_sponsor_id), '') AS subsumed_under_id,
+                d.parent_sponsor_id AS subsumed_under_id,
                 p.sponsor_id AS parent_sponsor_id,
                 NULLIF(TRIM(p.true_name), '') AS parent_sponsor_name,
                 NULLIF(TRIM(p.primary_industry), '') AS parent_primary_industry,
-                IF(d.parent_sponsor_id IS NOT NULL AND TRIM(d.parent_sponsor_id) != '', [d.parent_sponsor_id], CAST([] AS ARRAY<STRING>)) AS parent_ids
+                IF(d.parent_sponsor_id IS NOT NULL, [d.parent_sponsor_id], CAST([] AS ARRAY<STRING>)) AS parent_ids
             FROM {DICTIONARY_TABLE} d
             LEFT JOIN {DICTIONARY_TABLE} p
-              ON NULLIF(TRIM(d.parent_sponsor_id), '') = p.sponsor_id
+              ON d.parent_sponsor_id = p.sponsor_id
              AND p.sponsor_id != d.sponsor_id
             WHERE {dict_match_clause}
             LIMIT 1
@@ -1378,7 +1376,7 @@ class BigQueryDataService:
             FROM {DICTIONARY_TABLE} c
             JOIN target_dict td ON TRUE
             WHERE c.sponsor_id != td.sponsor_id
-              AND NULLIF(TRIM(c.parent_sponsor_id), '') = td.sponsor_id
+              AND c.parent_sponsor_id = td.sponsor_id
             ORDER BY c.true_name ASC
         ),
         member_breakdown AS (
@@ -2203,34 +2201,54 @@ class BigQueryDataService:
             return items
 
         try:
+            us_client = getattr(self, "client_us", self.client)
             unique_urls = list(set(tg_urls))
             sql = f"""
             WITH deduped_posts AS (
+                SELECT post_url, post_id, loaded_at
+                FROM `{PROJECT_ID}.raw_ingestion.telegram_posts`
+                WHERE post_url IN UNNEST(@urls)
+            ),
+            latest_metrics AS (
                 SELECT
-                    p.post_url,
+                    m.post_id,
                     m.views,
                     m.reactions AS reactions_count,
                     m.forwards,
-                    p.loaded_at,
-                    ROW_NUMBER() OVER (PARTITION BY p.post_url ORDER BY m.captured_at DESC, p.loaded_at DESC) AS rn
-                FROM `{PROJECT_ID}.raw_ingestion.telegram_posts` p
-                LEFT JOIN `{PROJECT_ID}.raw_ingestion.telegram_metrics` m
-                  ON p.post_id = m.post_id
-                WHERE p.post_url IN UNNEST(@urls)
+                    m.reaction_breakdown,
+                    m.captured_at AS loaded_at,
+                    ROW_NUMBER() OVER (PARTITION BY m.post_id ORDER BY m.captured_at DESC) AS rn
+                FROM `{PROJECT_ID}.raw_ingestion.telegram_metrics` m
+                WHERE m.post_id IN (SELECT post_id FROM deduped_posts)
             )
-            SELECT post_url, views, reactions_count, forwards, loaded_at
-            FROM deduped_posts
-            WHERE rn = 1
+            SELECT
+                p.post_url,
+                m.views,
+                m.reactions_count,
+                m.forwards,
+                m.reaction_breakdown,
+                COALESCE(m.loaded_at, p.loaded_at) AS loaded_at
+            FROM deduped_posts p
+            LEFT JOIN latest_metrics m ON p.post_id = m.post_id AND m.rn = 1
             """
             job_config = bigquery.QueryJobConfig(
                 query_parameters=[
                     bigquery.ArrayQueryParameter("urls", "STRING", unique_urls)
                 ]
             )
-            rows = list(self.client.query(sql, job_config=job_config).result())
+            rows = list(us_client.query(sql, job_config=job_config).result())
             eng_map: Dict[str, Any] = {}
             for r in rows:
                 top_reactions = None
+                if getattr(r, "reaction_breakdown", None):
+                    try:
+                        top_reactions = [
+                            {"emoji": item["emoji"], "count": item["count"]}
+                            for item in r.reaction_breakdown
+                            if isinstance(item, dict) and item.get("emoji")
+                        ]
+                    except Exception:
+                        pass
                 eng_map[r.post_url] = {
                     "views": r.views,
                     "reactions_count": r.reactions_count,
@@ -2407,25 +2425,33 @@ class BigQueryDataService:
     def get_telegram_post_detail(self, post_identifier: str) -> Dict[str, Any]:
         """Fetch full post details, emoji breakdown, and genuine checkpoint velocity metrics."""
         ident = str(post_identifier).strip()
+        us_client = getattr(self, "client_us", self.client)
 
         q_post = f"""
-        SELECT p.post_id, p.channel, p.message_id, p.publisher, p.post_url, p.published_at, p.text,
-               m.views, m.forwards, m.reactions AS reactions_count
-        FROM `{PROJECT_ID}.raw_ingestion.telegram_posts` p
-        LEFT JOIN `{PROJECT_ID}.raw_ingestion.telegram_metrics` m
-          ON p.post_id = m.post_id
-        WHERE p.post_id = @ident 
-           OR p.post_url = @ident
-           OR CONCAT(p.channel, ':', CAST(p.message_id AS STRING)) = @ident
-           OR p.post_url LIKE CONCAT('%/', @ident)
-           OR p.post_url = REPLACE(@ident, 'http://', 'https://')
-        ORDER BY m.captured_at DESC, p.loaded_at DESC
+        SELECT 
+            CONCAT(channel_id, ':', CAST(message_id AS STRING)) AS post_id,
+            channel_id AS channel,
+            message_id,
+            channel_id AS publisher,
+            post_url,
+            published_at,
+            message_text AS text,
+            views_count AS views,
+            forwards_count AS forwards,
+            reactions_count,
+            raw_payload AS raw_data
+        FROM `{PROJECT_ID}.raw_ingestion.telegram_posts`
+        WHERE post_url = @ident
+           OR CONCAT(channel_id, ':', CAST(message_id AS STRING)) = @ident
+           OR post_url LIKE CONCAT('%/', @ident)
+           OR post_url = REPLACE(@ident, 'http://', 'https://')
+        ORDER BY ingested_at DESC
         LIMIT 1
         """
         job_config = bigquery.QueryJobConfig(query_parameters=[
             bigquery.ScalarQueryParameter("ident", "STRING", ident)
         ])
-        p_rows = list(self.client.query(q_post, job_config=job_config).result())
+        p_rows = list(us_client.query(q_post, job_config=job_config).result())
 
         post_data = {}
         if p_rows:
@@ -2504,21 +2530,17 @@ class BigQueryDataService:
         rx_breakdown.sort(key=lambda x: x["count"], reverse=True)
 
         native_id = ""
-        channel_val = str(post_data.get("channel") or "").lower().replace("@", "")
-        message_id_val = int(post_data.get("message_id") or 0)
-        if channel_val and message_id_val:
-            native_id = f"{channel_val}:{message_id_val}"
+        if post_data.get("channel") and post_data.get("message_id"):
+            native_id = f"{post_data['channel']}:{post_data['message_id']}"
         elif post_data.get("post_id") and ":" in str(post_data.get("post_id")):
             native_id = str(post_data["post_id"])
 
         checkpoints = []
-        if channel_val or native_id:
+        if native_id:
             q_metrics = f"""
-            SELECT checkpoint, captured_at, post_age_seconds, views, reactions, forwards, status, reaction_breakdown
+            SELECT checkpoint, captured_at, post_age_seconds, views, reactions, forwards, status
             FROM `{PROJECT_ID}.raw_ingestion.telegram_metrics`
-            WHERE (channel = @ch AND message_id = @mid)
-               OR record_id = @rec_id
-               OR record_id LIKE CONCAT('%_', @ch, '_', CAST(@mid AS STRING), '_%')
+            WHERE native_post_id = @nid
             ORDER BY CASE checkpoint 
                 WHEN '1h' THEN 1 
                 WHEN '3h' THEN 2 
@@ -2528,9 +2550,7 @@ class BigQueryDataService:
                 ELSE 6 END
             """
             rows_m = list(us_client.query(q_metrics, job_config=bigquery.QueryJobConfig(query_parameters=[
-                bigquery.ScalarQueryParameter("ch", "STRING", channel_val),
-                bigquery.ScalarQueryParameter("mid", "INT64", message_id_val),
-                bigquery.ScalarQueryParameter("rec_id", "STRING", str(post_data.get("post_id") or "")),
+                bigquery.ScalarQueryParameter("nid", "STRING", native_id)
             ])).result())
             for r in rows_m:
                 checkpoints.append({
@@ -2808,20 +2828,19 @@ class BigQueryDataService:
         review_base AS (
             SELECT
                 s.record_id,
-                CONCAT(s.record_id, '|', IFNULL(c.normalized_sponsor, '')) AS review_unit_key,
+                CONCAT(s.record_id, '|', IFNULL(s.normalized_sponsor, '')) AS review_unit_key,
                 DATE(s.published_at, 'Asia/Singapore') AS pub_date,
                 DATE_TRUNC(DATE(s.published_at, 'Asia/Singapore'), WEEK(MONDAY)) AS pub_week_sgt,
-                c.review_flag AS original_review_flag,
-                IF(UPPER(s.review_status) = 'COMPLETED', 'Done', c.review_flag) AS current_review_flag,
-                IF(UPPER(s.review_status) = 'COMPLETED', 'Final', 'Pending') AS human_review_status,
+                s.review_flag AS original_review_flag,
+                IF(s.review_status = 'Completed', 'Done', s.review_flag) AS current_review_flag,
+                IF(s.review_status = 'Completed', 'Final', 'Pending') AS human_review_status,
                 s.published_at AS updated_at
-            FROM {SPONSORS_TABLE} s
-            LEFT JOIN UNNEST(s.classifications) c
+            FROM {VIEW_NAME} s
             WHERE s.deleted_at IS NULL
-              AND s.source_platform IN ('website', 'telegram')
+              AND LOWER(COALESCE(s.source_platform, '')) IN ('website', 'telegram')
               AND (
-                  UPPER(s.review_status) = 'COMPLETED'
-                  OR UPPER(s.review_status) = 'PENDING'
+                  s.review_status = 'Completed'
+                  OR (s.review_status = 'Pending' AND s.review_flag NOT IN ('No Review', 'Done', 'auto_passed'))
               )
         ),
         weekly_cohort_aggregates AS (
@@ -3032,20 +3051,19 @@ class BigQueryDataService:
         review_base AS (
             SELECT
                 s.record_id,
-                CONCAT(s.record_id, '|', IFNULL(c.normalized_sponsor, '')) AS review_unit_key,
+                CONCAT(s.record_id, '|', IFNULL(s.normalized_sponsor, '')) AS review_unit_key,
                 DATE(s.published_at, 'Asia/Singapore') AS pub_date,
                 DATE_TRUNC(DATE(s.published_at, 'Asia/Singapore'), WEEK(MONDAY)) AS pub_week_sgt,
-                c.review_flag AS original_review_flag,
-                IF(UPPER(s.review_status) = 'COMPLETED', 'Done', c.review_flag) AS current_review_flag,
-                IF(UPPER(s.review_status) = 'COMPLETED', 'Final', 'Pending') AS human_review_status,
+                s.review_flag AS original_review_flag,
+                IF(s.review_status = 'Completed', 'Done', s.review_flag) AS current_review_flag,
+                IF(s.review_status = 'Completed', 'Final', 'Pending') AS human_review_status,
                 s.published_at AS updated_at
-            FROM {SPONSORS_TABLE} s
-            LEFT JOIN UNNEST(s.classifications) c
+            FROM {VIEW_NAME} s
             WHERE s.deleted_at IS NULL
-              AND s.source_platform IN ('website', 'telegram')
+              AND LOWER(COALESCE(s.source_platform, '')) IN ('website', 'telegram')
               AND (
-                  UPPER(s.review_status) = 'COMPLETED'
-                  OR UPPER(s.review_status) = 'PENDING'
+                  s.review_status = 'Completed'
+                  OR (s.review_status = 'Pending' AND s.review_flag NOT IN ('No Review', 'Done', 'auto_passed'))
               )
         ),
         weekly_cohorts AS (
@@ -3136,41 +3154,43 @@ class BigQueryDataService:
         status: str = "Pending"
     ) -> Dict[str, Any]:
         """Paginated queue for HITL review page reading from consolidated sponsors table."""
-        where_clauses = ["s.deleted_at IS NULL", "s.source_platform IN ('website', 'telegram')"]
+        where_clauses = ["s.deleted_at IS NULL", "LOWER(COALESCE(s.source_platform, '')) IN ('website', 'telegram')"]
         params = []
 
         is_done_flag = review_flag in ("Done", "Completed")
         if is_done_flag:
-            where_clauses.append("UPPER(s.review_status) = 'COMPLETED'")
+            where_clauses.append("s.review_status = 'Completed'")
         elif status in ("Pending", "Outstanding"):
-            where_clauses.append("UPPER(s.review_status) = 'PENDING'")
+            where_clauses.append("s.review_status = 'Pending'")
+            where_clauses.append("s.review_flag NOT IN ('No Review', 'Done', 'auto_passed')")
         elif status in ("Completed", "Done", "Final", "Human Reviewed"):
-            where_clauses.append("UPPER(s.review_status) = 'COMPLETED'")
+            where_clauses.append("s.review_status = 'Completed'")
         else:
-            where_clauses.append("(UPPER(s.review_status) = 'COMPLETED' OR UPPER(s.review_status) = 'PENDING')")
+            where_clauses.append("(s.review_status = 'Completed' OR (s.review_status = 'Pending' AND s.review_flag NOT IN ('No Review', 'Done', 'auto_passed')))")
 
         if review_flag != "All" and not is_done_flag:
             if review_flag in ("Check", "Needs Check"):
-                where_clauses.append("s.c.review_flag IN ('Check', 'Needs Check')")
+                where_clauses.append("s.review_flag IN ('Check', 'Needs Check')")
             else:
-                where_clauses.append("s.c.review_flag = @review_flag")
+                where_clauses.append("s.review_flag = @review_flag")
                 params.append(bigquery.ScalarQueryParameter("review_flag", "STRING", review_flag))
 
         if industry != "All":
-            where_clauses.append("s.c.final_industry = @industry")
+            where_clauses.append("s.final_industry = @industry")
             params.append(bigquery.ScalarQueryParameter("industry", "STRING", industry))
 
         if search:
             q = f"%{search.strip().lower()}%"
-            where_clauses.append("(LOWER(s.record_id) LIKE @q OR LOWER(s.title) LIKE @q OR LOWER(s.c.normalized_sponsor) LIKE @q OR LOWER(s.publisher) LIKE @q)")
+            where_clauses.append("(LOWER(s.record_id) LIKE @q OR LOWER(s.title) LIKE @q OR LOWER(s.normalized_sponsor) LIKE @q OR LOWER(s.publisher) LIKE @q)")
             params.append(bigquery.ScalarQueryParameter("q", "STRING", q))
 
         where_sql_s = " AND ".join(where_clauses)
         offset = (page - 1) * limit
 
         data_sql = f"""
-        WITH base AS (
+        WITH filtered AS (
             SELECT
+                CONCAT(s.record_id, '|', IFNULL(s.normalized_sponsor, '')) AS review_item_key,
                 s.record_id,
                 s.publisher,
                 s.content_url,
@@ -3178,34 +3198,17 @@ class BigQueryDataService:
                 s.content_text,
                 s.published_at,
                 s.sponsors_raw,
-                s.review_status,
-                s.source_platform,
-                s.deleted_at,
-                s.classifications,
-                s.classifications[SAFE_OFFSET(0)] AS c
-            FROM {SPONSORS_TABLE} s
-        ),
-        filtered AS (
-            SELECT
-                CONCAT(s.record_id, '|', IFNULL(s.c.normalized_sponsor, '')) AS review_item_key,
-                s.record_id,
-                s.publisher,
-                s.content_url,
-                s.title,
-                s.content_text,
-                s.published_at,
-                s.sponsors_raw,
-                s.c.normalized_sponsor AS raw_sponsor,
-                s.c.resolved_sponsor_id,
-                s.c.normalized_sponsor,
-                s.c.final_industry,
-                s.c.review_flag AS original_review_flag,
-                IF(UPPER(s.review_status) = 'COMPLETED', 'Done', s.c.review_flag) AS current_review_flag,
-                IF(UPPER(s.review_status) = 'COMPLETED', 'Final', 'Pending') AS human_review_status,
-                s.c.confidence_score,
-                s.c.method AS classification_method,
+                s.normalized_sponsor AS raw_sponsor,
+                s.resolved_sponsor_id,
+                s.normalized_sponsor,
+                s.final_industry,
+                s.review_flag AS original_review_flag,
+                IF(s.review_status = 'Completed', 'Done', s.review_flag) AS current_review_flag,
+                IF(s.review_status = 'Completed', 'Final', 'Pending') AS human_review_status,
+                s.confidence_score,
+                s.method AS classification_method,
                 COUNT(*) OVER() as filtered_total
-            FROM base s
+            FROM {VIEW_NAME} s
             WHERE {where_sql_s}
             ORDER BY s.published_at DESC, s.record_id ASC
             LIMIT @limit OFFSET @offset
@@ -3213,30 +3216,22 @@ class BigQueryDataService:
         human_sponsors AS (
             SELECT
                 s.record_id,
-                IF(s.classifications IS NOT NULL AND ARRAY_LENGTH(s.classifications) > 0,
-                   ARRAY(
-                     SELECT STRUCT(
-                       c.resolved_sponsor_id AS sponsor_id,
-                       c.normalized_sponsor AS sponsor_name,
-                       c.final_industry AS industry,
-                       c.method AS method
-                     ) FROM UNNEST(s.classifications) c
-                   ),
-                   [STRUCT(
-                     s.c.resolved_sponsor_id AS sponsor_id,
-                     s.c.normalized_sponsor AS sponsor_name,
-                     s.c.final_industry AS industry,
-                     s.c.method AS method
-                   )]
+                ARRAY(
+                  SELECT STRUCT(
+                    c.resolved_sponsor_id AS sponsor_id,
+                    c.normalized_sponsor AS sponsor_name,
+                    c.final_industry AS industry,
+                    c.method AS method
+                  ) FROM UNNEST(COALESCE(s.classifications, [])) c
                 ) AS human_resolved_sponsors
-            FROM base s
+            FROM {SPONSORS_TABLE} s
             WHERE s.record_id IN (SELECT record_id FROM filtered)
         ),
         global_stats AS (
             SELECT COUNT(DISTINCT s.record_id) as outstanding_count
-            FROM base s
-            WHERE s.deleted_at IS NULL AND UPPER(s.review_status) = 'PENDING'
-              AND s.source_platform IN ('website', 'telegram')
+            FROM {VIEW_NAME} s
+            WHERE s.deleted_at IS NULL AND s.review_status = 'Pending'
+              AND s.review_flag NOT IN ('No Review', 'Done', 'auto_passed')
         )
         SELECT
             f.*,
@@ -3261,7 +3256,7 @@ class BigQueryDataService:
             tot_cnt = 0
             out_cnt_sql = f"""
                 SELECT COUNT(DISTINCT s.record_id) as total
-                FROM {SPONSORS_TABLE} s
+                FROM {VIEW_NAME} s
                 WHERE s.deleted_at IS NULL AND s.review_status = 'Pending'
                   AND s.review_flag NOT IN ('No Review', 'Done', 'auto_passed')
             """
@@ -3776,13 +3771,13 @@ class BigQueryDataService:
         clear_parent: bool = False,
         existing_parent_id: Optional[str] = None,
     ) -> Tuple[Optional[str], Optional[str]]:
-        """Persist explicit subsumed_under_id change without mutating industry, event, or alias fields."""
+        """Persist explicit parent_sponsor_id change without mutating industry or alias fields."""
         clean_parent_id = str(parent_sponsor_id or "").strip()
         existing_clean = str(existing_parent_id or "").strip()
 
         if clear_parent:
             if existing_clean:
-                clr_sql = f"UPDATE {DICTIONARY_TABLE} SET parent_sponsor_id = CAST(NULL AS STRING), updated_at = CURRENT_TIMESTAMP() WHERE sponsor_id = @sp_id"
+                clr_sql = f"UPDATE {DICTIONARY_TABLE} SET parent_sponsor_id = CAST(NULL AS STRING) WHERE sponsor_id = @sp_id"
                 clr_cfg = bigquery.QueryJobConfig(query_parameters=[
                     bigquery.ScalarQueryParameter("sp_id", "STRING", child_sp_id)
                 ])
@@ -3793,7 +3788,7 @@ class BigQueryDataService:
         if clean_parent_id:
             validated_pid, validated_pname = self._validate_hierarchy_assignment(child_sp_id, clean_parent_id)
             if existing_clean != validated_pid:
-                hier_sql = f"UPDATE {DICTIONARY_TABLE} SET parent_sponsor_id = @parent_id, updated_at = CURRENT_TIMESTAMP() WHERE sponsor_id = @sp_id"
+                hier_sql = f"UPDATE {DICTIONARY_TABLE} SET parent_sponsor_id = @parent_id WHERE sponsor_id = @sp_id"
                 hier_cfg = bigquery.QueryJobConfig(query_parameters=[
                     bigquery.ScalarQueryParameter("parent_id", "STRING", validated_pid),
                     bigquery.ScalarQueryParameter("sp_id", "STRING", child_sp_id),
@@ -3879,9 +3874,9 @@ class BigQueryDataService:
 
         adj_parents: Dict[str, set] = {}
         for cid, node in dict_nodes.items():
-            pid = node.get("parent_sponsor_id")
-            if pid and pid != cid and pid in dict_nodes:
-                adj_parents.setdefault(cid, set()).add(pid)
+            sub_pid = node.get("parent_sponsor_id")
+            if sub_pid and sub_pid != cid and sub_pid in dict_nodes:
+                adj_parents.setdefault(cid, set()).add(sub_pid)
 
         validated: List[Dict[str, Any]] = []
         seen = set()
@@ -3933,7 +3928,7 @@ class BigQueryDataService:
         default_rel_type: Optional[str] = None,
         actor: str = "dictionary_user",
     ) -> List[Dict[str, Any]]:
-        """Replace direct parents for child_sponsor_id atomically."""
+        """Replace direct parent for child_sponsor_id atomically."""
         clean_child = str(child_sponsor_id or "").strip()
         if not clean_child:
             raise ValueError("child_sponsor_id is required.")
@@ -3961,7 +3956,7 @@ class BigQueryDataService:
         self._log_resolution_audit(
             event_type="PARENTS_UPDATED",
             sponsor_id=clean_child,
-            details={"parent_sponsor_id": first_pid},
+            details={"parent_ids": [p["parent_sponsor_id"] for p in validated]},
             actor=actor,
         )
         return validated
@@ -3975,7 +3970,7 @@ class BigQueryDataService:
         supporting_evidence: str = "",
         actor: str = "dictionary_user",
     ) -> List[Dict[str, Any]]:
-        """Add one direct parent link to child_sponsor_id, rejecting duplicates, self-parenting, and cycles."""
+        """Add one direct parent link to child_sponsor_id."""
         clean_child = str(child_sponsor_id or "").strip()
         clean_parent = str(parent_sponsor_id or "").strip()
         if not clean_child or not clean_parent:
@@ -3989,20 +3984,15 @@ class BigQueryDataService:
         ])).result())
         if not chk_rows:
             raise ValueError(f"Sponsor entity '{clean_child}' was not found in the Core Dictionary.")
-        existing_pid = str(getattr(chk_rows[0], "parent_sponsor_id", None) or "").strip()
-        if existing_pid == clean_parent:
-            raise ValueError(f"Parent '{clean_parent}' is already linked to sponsor '{clean_child}'.")
-
-        default_rel = "OWNED_BY"
 
         spec = self._normalize_parent_specs(
             parents=[{
                 "parent_sponsor_id": clean_parent,
-                "relationship_type": relationship_type or default_rel,
+                "relationship_type": relationship_type or "OWNED_BY",
                 "verification_status": verification_status,
                 "supporting_evidence": supporting_evidence,
             }],
-            default_rel_type=default_rel,
+            default_rel_type="OWNED_BY",
         )
         validated_new = self._validate_direct_parents(clean_child, spec)[0]
 
@@ -4042,33 +4032,38 @@ class BigQueryDataService:
         if not clean_child or not clean_parent:
             raise ValueError("Both child_sponsor_id and parent_sponsor_id are required.")
 
-        chk_sql = f"SELECT parent_sponsor_id FROM {DICTIONARY_TABLE} WHERE sponsor_id = @cid LIMIT 1"
-        chk_rows = list(self.client.query(chk_sql, job_config=bigquery.QueryJobConfig(query_parameters=[
-            bigquery.ScalarQueryParameter("cid", "STRING", clean_child)
-        ])).result())
-        if not chk_rows:
-            return []
-        cur_pid = str(getattr(chk_rows[0], "parent_sponsor_id", None) or "").strip()
-        if cur_pid == clean_parent:
-            upd_sql = f"""
-            UPDATE {DICTIONARY_TABLE}
-            SET
-              parent_sponsor_id = CAST(NULL AS STRING),
-              updated_at = CURRENT_TIMESTAMP()
-            WHERE sponsor_id = @cid;
-            """
-            cfg = bigquery.QueryJobConfig(query_parameters=[
-                bigquery.ScalarQueryParameter("cid", "STRING", clean_child),
-            ])
-            self.client.query(upd_sql, job_config=cfg).result()
-            self.invalidate_dictionary_cache()
-            self.bump_data_version()
-            self._log_resolution_audit(
-                event_type="PARENT_REMOVED",
-                sponsor_id=clean_child,
-                details={"removed_parent_id": clean_parent},
-                actor=actor,
-            )
+        upd_sql = f"""
+        UPDATE {DICTIONARY_TABLE}
+        SET
+          parent_sponsor_id = CAST(NULL AS STRING),
+          updated_at = CURRENT_TIMESTAMP()
+        WHERE sponsor_id = @cid AND parent_sponsor_id = @pid;
+        """
+        cfg = bigquery.QueryJobConfig(query_parameters=[
+            bigquery.ScalarQueryParameter("cid", "STRING", clean_child),
+            bigquery.ScalarQueryParameter("pid", "STRING", clean_parent),
+        ])
+        self.client.query(upd_sql, job_config=cfg).result()
+        self.invalidate_dictionary_cache()
+        self.bump_data_version()
+        self._log_resolution_audit(
+            event_type="PARENT_REMOVED",
+            sponsor_id=clean_child,
+            details={"removed_parent_sponsor_id": clean_parent},
+            actor=actor,
+        )
+        entries = self.get_dictionary_entries()
+        ent = next((e for e in entries if e["sponsor_id"] == clean_child), None)
+        return list(ent.get("parents", [])) if ent else []
+        self.client.query(upd_sql, job_config=cfg).result()
+        self.invalidate_dictionary_cache()
+        self.bump_data_version()
+        self._log_resolution_audit(
+            event_type="PARENT_REMOVED",
+            sponsor_id=clean_child,
+            details={"removed_parent_id": clean_parent},
+            actor=actor,
+        )
         entries = self.get_dictionary_entries()
         ent = next((e for e in entries if e["sponsor_id"] == clean_child), None)
         return list(ent.get("parents", [])) if ent else []
@@ -4076,7 +4071,14 @@ class BigQueryDataService:
     def _allocate_next_sponsor_id(self) -> str:
         """Durable, concurrency-safe sponsor ID allocation using atomic sequence in raw_ingestion.
         Safe across multiple independent processes, worker pools, and deployed instances."""
-        us_client = self.client
+        us_client = getattr(self, "client_us", None)
+        if us_client is None:
+            us_client = bigquery.Client(
+                project=self.client.project,
+                credentials=getattr(self.client, "_credentials", None),
+                location="US",
+            )
+            self.client_us = us_client
 
         seq_table = f"`{PROJECT_ID}.raw_ingestion.sponsor_id_sequence`"
         alloc_sql = f"""
@@ -4201,7 +4203,7 @@ class BigQueryDataService:
         # 2. Fresh BigQuery lookup by normalized true_name and aliases/pool
         fresh_sp = None
         fresh_sql = f"""
-        SELECT sponsor_id, true_name, primary_industry, aliases, ARRAY_CONCAT([true_name], IFNULL(aliases, CAST([] AS ARRAY<STRING>))) AS combined_name_pool, subsumed_under_id, (entity_type = 'EVENT') AS is_event
+        SELECT sponsor_id, true_name, primary_industry, aliases, parent_sponsor_id
         FROM {DICTIONARY_TABLE}
         WHERE LOWER(TRIM(true_name)) = LOWER(@clean_name)
            OR @clean_name_lower IN (SELECT LOWER(TRIM(a)) FROM UNNEST(IFNULL(aliases, CAST([] AS ARRAY<STRING>))) a)
@@ -4219,9 +4221,10 @@ class BigQueryDataService:
                 "true_name": r.true_name,
                 "primary_industry": r.primary_industry,
                 "aliases_list": r.aliases or [],
-                "combined_pool": r.combined_name_pool or [],
-                "subsumed_under_id": getattr(r, "subsumed_under_id", None),
-                "is_event": r.is_event,
+                "combined_pool": [r.true_name] + list(r.aliases or []),
+                "subsumed_under_id": getattr(r, "parent_sponsor_id", None),
+                "parent_sponsor_id": getattr(r, "parent_sponsor_id", None),
+                "is_event": False,
             }
 
         target_sp_id = fresh_sp["sponsor_id"] if fresh_sp else ""
@@ -4244,7 +4247,7 @@ class BigQueryDataService:
                 """
                 col_params.append(bigquery.ArrayQueryParameter("alias_norms", "STRING", alias_norms))
             col_sql = f"""
-            SELECT sponsor_id, true_name, aliases, ARRAY_CONCAT([true_name], IFNULL(aliases, CAST([] AS ARRAY<STRING>))) AS combined_name_pool
+            SELECT sponsor_id, true_name, aliases
             FROM {DICTIONARY_TABLE}
             WHERE sponsor_id != @target_id
               AND (
@@ -4261,7 +4264,6 @@ class BigQueryDataService:
                 all_col_strs = (
                     [first_col.true_name]
                     + list(first_col.aliases or [])
-                    + list(first_col.combined_name_pool or [])
                 )
                 colliding_names = {str(x).strip().lower() for x in all_col_strs if x}
                 colliding_norms = {_normalize_match_text(x) for x in all_col_strs if len(_normalize_match_text(x)) >= 2}
@@ -4381,7 +4383,8 @@ class BigQueryDataService:
                         SELECT a
                         FROM UNNEST(IFNULL(aliases, CAST([] AS ARRAY<STRING>))) a
                         WHERE a IS NOT NULL AND TRIM(a) != '' AND LOWER(TRIM(a)) NOT IN UNNEST(@remove_aliases)
-                    )
+                    ),
+                    updated_at = CURRENT_TIMESTAMP()
                 WHERE sponsor_id = @sp_id
                 """
                 rem_cfg = bigquery.QueryJobConfig(query_parameters=[
@@ -4398,7 +4401,8 @@ class BigQueryDataService:
                         SELECT DISTINCT a
                         FROM UNNEST(ARRAY_CONCAT(IFNULL(aliases, CAST([] AS ARRAY<STRING>)), @new_aliases)) a
                         WHERE a IS NOT NULL AND TRIM(a) != '' AND LOWER(TRIM(a)) != LOWER(true_name)
-                    )
+                    ),
+                    updated_at = CURRENT_TIMESTAMP()
                 WHERE sponsor_id = @sp_id
                 """
                 upd_cfg = bigquery.QueryJobConfig(query_parameters=[
@@ -4406,9 +4410,6 @@ class BigQueryDataService:
                     bigquery.ScalarQueryParameter("sp_id", "STRING", sp_id)
                 ])
                 self.client.query(upd_sql, job_config=upd_cfg).result()
-
-            # is_event / entity_type removed from dictionary schema (derived or constant)
-            pass
 
             self.invalidate_dictionary_cache()
             auto_res = (
@@ -4547,7 +4548,7 @@ class BigQueryDataService:
         else:
             canonical_ind = industry
             canonical_aliases = clean_aliases_only
-            canonical_is_event = False
+            canonical_is_event = eff_new_is_event
             canonical_parent_id = validated_new_parent_id
 
         if was_existing and canonical_sp_id and (parent_ids is not None or parents is not None):
@@ -4762,7 +4763,7 @@ class BigQueryDataService:
         q_sponsors_update = f"""
         UPDATE {SPONSORS_TABLE}
         SET
-          review_status = 'COMPLETED',
+          review_status = 'Completed',
           classifications = ARRAY(
             SELECT AS STRUCT
               GENERATE_UUID() AS output_id,
@@ -4774,8 +4775,8 @@ class BigQueryDataService:
               @method AS method,
               'resolved' AS resolution_status,
               CURRENT_TIMESTAMP() AS processed_at,
-              campaign_id,
-              package_id
+              CAST(NULL AS STRING) AS campaign_id,
+              CAST(NULL AS STRING) AS package_id
             FROM UNNEST(@sponsors) s
           )
         WHERE record_id = @rec_id;
@@ -4946,16 +4947,19 @@ class BigQueryDataService:
         cand_sql = f"""
         SELECT
             s.record_id,
-            CONCAT(s.record_id, '|', IFNULL(c.normalized_sponsor, '')) AS review_item_key,
-            c.normalized_sponsor AS dr_norm,
-            c.normalized_sponsor AS dr_raw,
-            c.normalized_sponsor AS io_norm,
+            s.record_id AS review_item_key,
+            (SELECT c.normalized_sponsor FROM UNNEST(s.classifications) c LIMIT 1) AS dr_norm,
+            (SELECT c.normalized_sponsor FROM UNNEST(s.classifications) c LIMIT 1) AS dr_raw,
+            (SELECT c.normalized_sponsor FROM UNNEST(s.classifications) c LIMIT 1) AS io_norm,
             s.sponsors_raw,
-            1 AS dr_cnt
+            COALESCE(ARRAY_LENGTH(s.sponsors_raw), 1) AS dr_cnt
         FROM {SPONSORS_TABLE} AS s
-        LEFT JOIN UNNEST(s.classifications) AS c
-        WHERE (c.resolved_sponsor_id IS NULL OR TRIM(c.resolved_sponsor_id) = '' OR UPPER(s.review_status) = 'PENDING')
+        WHERE (
+            ARRAY_LENGTH(s.classifications) = 0
+            OR EXISTS (SELECT 1 FROM UNNEST(s.classifications) c WHERE c.resolved_sponsor_id IS NULL OR TRIM(c.resolved_sponsor_id) = '')
+          )
           AND s.deleted_at IS NULL
+          AND NOT (UPPER(COALESCE(s.review_status, '')) IN ('COMPLETED', 'APPROVED', 'REJECTED'))
         """
         try:
             cand_rows = list(self.client.query(cand_sql).result())
@@ -5056,7 +5060,7 @@ class BigQueryDataService:
         apply_sql = f"""
         UPDATE {SPONSORS_TABLE} AS T
         SET
-          review_status = 'COMPLETED',
+          review_status = 'Completed',
           classifications = ARRAY(
             SELECT AS STRUCT
               GENERATE_UUID() AS output_id,
@@ -5068,12 +5072,12 @@ class BigQueryDataService:
               'auto_exact_match' AS method,
               'resolved' AS resolution_status,
               CURRENT_TIMESTAMP() AS processed_at,
-              COALESCE((SELECT c.campaign_id FROM UNNEST(T.classifications) c LIMIT 1), CAST(NULL AS STRING)) AS campaign_id,
-              COALESCE((SELECT c.package_id FROM UNNEST(T.classifications) c LIMIT 1), CAST(NULL AS STRING)) AS package_id
+              CAST(NULL AS STRING) AS campaign_id,
+              CAST(NULL AS STRING) AS package_id
           )
         FROM UNNEST(@matches) AS S
         WHERE T.record_id = S.record_id
-          AND UPPER(T.review_status) = 'PENDING';
+          AND NOT (UPPER(COALESCE(T.review_status, '')) IN ('COMPLETED', 'APPROVED', 'REJECTED'));
         """
         cfg = bigquery.QueryJobConfig(query_parameters=[
             bigquery.ArrayQueryParameter("matches", "RECORD", struct_params)
@@ -5374,7 +5378,7 @@ class BigQueryDataService:
                 actor=actor,
             )
 
-        # Propagate canonical name & primary industry to linked content without changing human_review_status
+        # Propagate canonical name & primary industry to linked content without changing human review decisions
         propagated_io = 0
         if propagate_metadata:
             prop_sql = f"""
@@ -5384,7 +5388,7 @@ class BigQueryDataService:
                 c.output_id,
                 c.resolved_sponsor_id,
                 IF(c.resolved_sponsor_id = @sp_id, @tname, c.normalized_sponsor) AS normalized_sponsor,
-                IF(c.resolved_sponsor_id = @sp_id, COALESCE(NULLIF(NULLIF(TRIM(@ind), ''), 'Unclassified'), c.final_industry), c.final_industry) AS final_industry,
+                IF(c.resolved_sponsor_id = @sp_id AND @ind IS NOT NULL AND @ind != '' AND @ind != 'Unclassified', @ind, c.final_industry) AS final_industry,
                 c.confidence_score,
                 c.review_flag,
                 c.method,
@@ -5394,7 +5398,8 @@ class BigQueryDataService:
                 c.package_id
               FROM UNNEST(classifications) c
             )
-            WHERE EXISTS(SELECT 1 FROM UNNEST(classifications) c WHERE c.resolved_sponsor_id = @sp_id);
+            WHERE EXISTS (SELECT 1 FROM UNNEST(classifications) c WHERE c.resolved_sponsor_id = @sp_id)
+              AND NOT (UPPER(COALESCE(review_status, '')) IN ('COMPLETED', 'APPROVED', 'REJECTED'));
             """
             prop_cfg = bigquery.QueryJobConfig(query_parameters=[
                 bigquery.ScalarQueryParameter("sp_id", "STRING", clean_id),
@@ -5510,7 +5515,7 @@ class BigQueryDataService:
             c.output_id,
             IF(c.resolved_sponsor_id IN UNNEST(@source_ids), @target_id, c.resolved_sponsor_id) AS resolved_sponsor_id,
             IF(c.resolved_sponsor_id IN UNNEST(@source_ids), @target_name, c.normalized_sponsor) AS normalized_sponsor,
-            IF(c.resolved_sponsor_id IN UNNEST(@source_ids), COALESCE(NULLIF(NULLIF(TRIM(@target_ind), ''), 'Unclassified'), c.final_industry), c.final_industry) AS final_industry,
+            IF(c.resolved_sponsor_id IN UNNEST(@source_ids) AND @target_ind IS NOT NULL AND @target_ind != '' AND @target_ind != 'Unclassified', @target_ind, c.final_industry) AS final_industry,
             c.confidence_score,
             c.review_flag,
             c.method,
@@ -5520,7 +5525,8 @@ class BigQueryDataService:
             c.package_id
           FROM UNNEST(classifications) c
         )
-        WHERE EXISTS(SELECT 1 FROM UNNEST(classifications) c WHERE c.resolved_sponsor_id IN UNNEST(@source_ids));
+        WHERE EXISTS (SELECT 1 FROM UNNEST(classifications) c WHERE c.resolved_sponsor_id IN UNNEST(@source_ids))
+          AND NOT (UPPER(COALESCE(review_status, '')) IN ('COMPLETED', 'APPROVED', 'REJECTED'));
 
         -- Re-point parent_sponsor_id on any dictionary child referencing merged source_ids
         UPDATE {DICTIONARY_TABLE}
@@ -5609,7 +5615,7 @@ class BigQueryDataService:
                 c.output_id,
                 IF(c.resolved_sponsor_id = @sp_id, @rep_id, c.resolved_sponsor_id) AS resolved_sponsor_id,
                 IF(c.resolved_sponsor_id = @sp_id, @rep_name, c.normalized_sponsor) AS normalized_sponsor,
-                IF(c.resolved_sponsor_id = @sp_id, COALESCE(NULLIF(NULLIF(TRIM(@rep_ind), ''), 'Unclassified'), c.final_industry), c.final_industry) AS final_industry,
+                IF(c.resolved_sponsor_id = @sp_id AND @rep_ind IS NOT NULL AND @rep_ind != '' AND @rep_ind != 'Unclassified', @rep_ind, c.final_industry) AS final_industry,
                 c.confidence_score,
                 c.review_flag,
                 c.method,
@@ -5619,12 +5625,11 @@ class BigQueryDataService:
                 c.package_id
               FROM UNNEST(classifications) c
             )
-            WHERE EXISTS(SELECT 1 FROM UNNEST(classifications) c WHERE c.resolved_sponsor_id = @sp_id);
+            WHERE EXISTS (SELECT 1 FROM UNNEST(classifications) c WHERE c.resolved_sponsor_id = @sp_id)
+              AND NOT (UPPER(COALESCE(review_status, '')) IN ('COMPLETED', 'APPROVED', 'REJECTED'));
 
             UPDATE {DICTIONARY_TABLE}
-            SET
-              parent_sponsor_id = CAST(NULL AS STRING),
-              updated_at = CURRENT_TIMESTAMP()
+            SET parent_sponsor_id = @rep_id, updated_at = CURRENT_TIMESTAMP()
             WHERE parent_sponsor_id = @sp_id;
 
             DELETE FROM {DICTIONARY_TABLE}
@@ -5642,28 +5647,27 @@ class BigQueryDataService:
             BEGIN TRANSACTION;
             UPDATE {SPONSORS_TABLE}
             SET
-              review_status = 'PENDING',
+              review_status = 'Pending',
               classifications = ARRAY(
                 SELECT AS STRUCT
                   c.output_id,
                   IF(c.resolved_sponsor_id = @sp_id, CAST(NULL AS STRING), c.resolved_sponsor_id) AS resolved_sponsor_id,
-                  c.normalized_sponsor,
-                  IF(c.resolved_sponsor_id = @sp_id, CAST(NULL AS STRING), c.final_industry) AS final_industry,
+                  IF(c.resolved_sponsor_id = @sp_id, CAST(NULL AS STRING), c.normalized_sponsor) AS normalized_sponsor,
+                  IF(c.resolved_sponsor_id = @sp_id, 'Unclassified', c.final_industry) AS final_industry,
                   IF(c.resolved_sponsor_id = @sp_id, 0.0, c.confidence_score) AS confidence_score,
                   IF(c.resolved_sponsor_id = @sp_id, 'Resolve', c.review_flag) AS review_flag,
                   IF(c.resolved_sponsor_id = @sp_id, 'human_review_reset', c.method) AS method,
-                  IF(c.resolved_sponsor_id = @sp_id, 'UNRESOLVED', c.resolution_status) AS resolution_status,
+                  IF(c.resolved_sponsor_id = @sp_id, 'Unresolved', c.resolution_status) AS resolution_status,
                   c.processed_at,
                   c.campaign_id,
                   c.package_id
                 FROM UNNEST(classifications) c
               )
-            WHERE EXISTS(SELECT 1 FROM UNNEST(classifications) c WHERE c.resolved_sponsor_id = @sp_id);
+            WHERE EXISTS (SELECT 1 FROM UNNEST(classifications) c WHERE c.resolved_sponsor_id = @sp_id)
+              AND NOT (UPPER(COALESCE(review_status, '')) IN ('COMPLETED', 'APPROVED', 'REJECTED'));
 
             UPDATE {DICTIONARY_TABLE}
-            SET
-              parent_sponsor_id = CAST(NULL AS STRING),
-              updated_at = CURRENT_TIMESTAMP()
+            SET parent_sponsor_id = CAST(NULL AS STRING), updated_at = CURRENT_TIMESTAMP()
             WHERE parent_sponsor_id = @sp_id;
 
             DELETE FROM {DICTIONARY_TABLE}
@@ -5702,20 +5706,20 @@ class BigQueryDataService:
         entries = self.get_dictionary_entries()
         by_id = {e["sponsor_id"]: e for e in entries}
 
-        conds = ["s.resolved_sponsor_id IS NOT NULL", "TRIM(s.resolved_sponsor_id) != ''"]
-        conds.append("s.deleted_at IS NULL")
+        conds = ["v.resolved_sponsor_id IS NOT NULL", "TRIM(v.resolved_sponsor_id) != ''"]
+        conds.append("v.deleted_at IS NULL")
         params = []
 
         if sponsor_id and sponsor_id.strip():
-            conds.append("s.resolved_sponsor_id = @sp_id")
+            conds.append("v.resolved_sponsor_id = @sp_id")
             params.append(bigquery.ScalarQueryParameter("sp_id", "STRING", sponsor_id.strip()))
         if industry and industry.strip() and industry != "All":
-            conds.append("s.final_industry = @ind")
+            conds.append("COALESCE(NULLIF(TRIM(d.primary_industry), ''), v.final_industry) = @ind")
             params.append(bigquery.ScalarQueryParameter("ind", "STRING", industry.strip()))
         if search and search.strip():
             conds.append(
-                "(LOWER(COALESCE(s.title, '')) LIKE @q OR LOWER(COALESCE(s.normalized_sponsor, '')) LIKE @q "
-                "OR LOWER(s.record_id) LIKE @q OR LOWER(s.resolved_sponsor_id) LIKE @q)"
+                "(LOWER(COALESCE(v.title, '')) LIKE @q OR LOWER(COALESCE(d.true_name, v.normalized_sponsor, '')) LIKE @q "
+                "OR LOWER(v.record_id) LIKE @q OR LOWER(v.resolved_sponsor_id) LIKE @q)"
             )
             params.append(bigquery.ScalarQueryParameter("q", "STRING", f"%{search.strip().lower()}%"))
 
@@ -5730,21 +5734,22 @@ class BigQueryDataService:
 
         sql = f"""
         SELECT
-          s.record_id,
-          s.resolved_sponsor_id,
-          s.normalized_sponsor AS canonical_name,
-          s.final_industry AS industry,
-          s.method,
-          s.processed_at,
-          s.publisher,
-          s.title,
-          s.content_url,
-          s.published_date,
-          s.sponsors_raw,
+          v.record_id,
+          v.resolved_sponsor_id,
+          COALESCE(NULLIF(TRIM(d.true_name), ''), v.normalized_sponsor) AS canonical_name,
+          COALESCE(NULLIF(TRIM(d.primary_industry), ''), v.final_industry) AS industry,
+          v.method,
+          v.processed_at,
+          v.publisher,
+          v.title,
+          v.content_url,
+          v.published_date,
+          v.sponsors_raw,
           COUNT(*) OVER() AS total_count
-        FROM {VIEW_NAME} AS s
+        FROM {VIEW_NAME} AS v
+        LEFT JOIN {DICTIONARY_TABLE} AS d ON v.resolved_sponsor_id = d.sponsor_id
         WHERE {where_sql}
-        ORDER BY s.published_at DESC, s.record_id ASC
+        ORDER BY v.published_at DESC, v.record_id ASC
         LIMIT @limit OFFSET @offset
         """
         rows = list(self.client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params)).result())
@@ -5798,20 +5803,14 @@ class BigQueryDataService:
             conds.append("s.record_id IN UNNEST(@rec_ids)")
             params.append(bigquery.ArrayQueryParameter("rec_ids", "STRING", clean_ids))
         if clean_sp:
-            conds.append("EXISTS(SELECT 1 FROM UNNEST(s.classifications) c WHERE c.resolved_sponsor_id = @sp_id)")
+            conds.append("c.resolved_sponsor_id = @sp_id")
             params.append(bigquery.ScalarQueryParameter("sp_id", "STRING", clean_sp))
         where_sql = " AND ".join(conds)
 
-        # Fetch affected records first
         find_sql = f"""
-        SELECT DISTINCT
-          s.record_id,
-          s.publisher,
-          s.title,
-          s.content_url,
-          s.published_at,
-          s.sponsors_raw
+        SELECT DISTINCT s.record_id
         FROM {SPONSORS_TABLE} AS s
+        LEFT JOIN UNNEST(s.classifications) AS c
         WHERE {where_sql}
         """
         rows = list(self.client.query(find_sql, job_config=bigquery.QueryJobConfig(query_parameters=params)).result())
@@ -5827,23 +5826,24 @@ class BigQueryDataService:
         tx_sql = f"""
         UPDATE {SPONSORS_TABLE}
         SET
-          review_status = 'PENDING',
+          review_status = 'Pending',
           classifications = ARRAY(
             SELECT AS STRUCT
               c.output_id,
               CAST(NULL AS STRING) AS resolved_sponsor_id,
               c.normalized_sponsor,
-              CAST(NULL AS STRING) AS final_industry,
+              'Unclassified' AS final_industry,
               0.0 AS confidence_score,
               'Resolve' AS review_flag,
               'human_review_reset' AS method,
-              'UNRESOLVED' AS resolution_status,
+              'Unresolved' AS resolution_status,
               CURRENT_TIMESTAMP() AS processed_at,
               c.campaign_id,
               c.package_id
             FROM UNNEST(classifications) c
           )
-        WHERE record_id IN UNNEST(@affected_ids);
+        WHERE record_id IN UNNEST(@affected_ids)
+          AND NOT (UPPER(COALESCE(review_status, '')) IN ('COMPLETED', 'APPROVED', 'REJECTED'));
         """
         cfg = bigquery.QueryJobConfig(query_parameters=[
             bigquery.ArrayQueryParameter("affected_ids", "STRING", affected_ids)
@@ -5882,24 +5882,14 @@ class BigQueryDataService:
             bigquery.ScalarQueryParameter("rec_id", "STRING", record_id),
         ])
         self.client.query(soft_del_sql, job_config=del_cfg).result()
-
-        # Log audit trail to operations_log
-        try:
-            ops_sql = f"""
-            INSERT INTO `{PROJECT_ID}.raw_ingestion.operations_log`
-            (event_id, event_type, actor, status, target_id, affected_record_ids, details_json, timestamp)
-            VALUES (GENERATE_UUID(), 'entity_update', @by, 'SUCCESS', @rec_id, [@rec_id], SAFE.PARSE_JSON(@details), CURRENT_TIMESTAMP());
-            """
-            ops_cfg = bigquery.QueryJobConfig(query_parameters=[
-                bigquery.ScalarQueryParameter("by", "STRING", reviewer or "analyst"),
-                bigquery.ScalarQueryParameter("rec_id", "STRING", record_id),
-                bigquery.ScalarQueryParameter("details", "STRING", json.dumps({"action": "soft_delete", "reason": reason or "No sponsor identifiable"})),
-            ])
-            self.client.query(ops_sql, job_config=ops_cfg).result()
-        except Exception as e:
-            logger.warning(f"Could not log soft-delete audit event to operations_log: {e}")
         print(f"[DELETE_RECORD] record_id={record_id} soft_delete table=branded_content.sponsors status=SUCCESS")
 
+        self._log_resolution_audit(
+            event_type="RECORD_TOMBSTONED",
+            affected_record_ids=[record_id],
+            details={"deleted_by": reviewer, "reason": reason},
+            actor=reviewer,
+        )
         self.bump_data_version()
 
         return {
@@ -5935,7 +5925,7 @@ class BigQueryDataService:
         dml_sql = f"""
         UPDATE {SPONSORS_TABLE}
         SET
-            review_status = 'COMPLETED',
+            review_status = 'Completed',
             classifications = ARRAY(
               SELECT AS STRUCT
                 c.output_id,
@@ -5968,46 +5958,62 @@ class BigQueryDataService:
             "current_review_flag": "Done",
             "human_review_status": "Final"
         }
+        dml_params = [
+            bigquery.ScalarQueryParameter("industry", "STRING", correct_industry),
+            bigquery.ScalarQueryParameter("record_id", "STRING", record_id)
+        ]
+        dml_config = bigquery.QueryJobConfig(query_parameters=dml_params)
+        self.client.query(dml_sql, job_config=dml_config).result()
+        self.bump_data_version()
+
+        return {
+            "status": "success",
+            "record_id": record_id,
+            "review_flag": "Done",
+            "current_review_flag": "Done",
+            "human_review_status": "Final"
+        }
 
 
-    def get_campaigns_list(self, search: str = "", industry: str = "All", publisher: str = "All") -> List[Dict[str, Any]]:
+    def get_campaigns_list(self, search: str = "", industry: str = "All", publisher: str = "All", limit: Optional[int] = None) -> List[Dict[str, Any]]:
         """Fetch consolidated campaigns across publishers with placement and platform counts."""
         where_conds = [
             "s.deleted_at IS NULL",
-            "s.source_platform IN ('website', 'telegram')",
-            "c.campaign_id IS NOT NULL AND TRIM(c.campaign_id) != ''"
+            "LOWER(COALESCE(s.source_platform, '')) IN ('website', 'telegram')",
+            "s.campaign_id IS NOT NULL"
         ]
         params = []
         if industry != "All":
-            where_conds.append("c.final_industry = @industry")
+            where_conds.append("s.final_industry = @industry")
             params.append(bigquery.ScalarQueryParameter("industry", "STRING", industry))
         if publisher != "All":
             where_conds.append("s.publisher = @publisher")
             params.append(bigquery.ScalarQueryParameter("publisher", "STRING", publisher))
         if search:
             q = f"%{search.strip().lower()}%"
-            where_conds.append("(LOWER(c.campaign_id) LIKE @q OR LOWER(COALESCE(c.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) LIKE @q OR LOWER(s.title) LIKE @q)")
+            where_conds.append("(LOWER(s.campaign_id) LIKE @q OR LOWER(COALESCE(s.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) LIKE @q OR LOWER(s.title) LIKE @q)")
             params.append(bigquery.ScalarQueryParameter("q", "STRING", q))
         
+        limit_clause = f"LIMIT {int(limit)}" if limit else ""
         where_sql = " AND ".join(where_conds)
         sql = f"""
         SELECT 
-            c.campaign_id,
-            MAX(COALESCE(c.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) AS sponsor,
-            MAX(c.final_industry) AS industry,
+            s.campaign_id,
+            MAX(COALESCE(s.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) AS sponsor,
+            MAX(s.final_industry) AS industry,
             COUNT(DISTINCT s.record_id) AS placement_count,
             COUNT(DISTINCT s.publisher) AS publisher_count,
             STRING_AGG(DISTINCT s.publisher, ', ' ORDER BY s.publisher) AS publishers,
-            COUNT(DISTINCT IF(s.source_platform = 'telegram', s.record_id, NULL)) AS telegram_count,
-            COUNT(DISTINCT IF(s.source_platform = 'website', s.record_id, NULL)) AS website_count,
+            COUNT(DISTINCT IF(LOWER(COALESCE(s.source_platform, '')) = 'telegram', s.record_id, NULL)) AS telegram_count,
+            COUNT(DISTINCT IF(LOWER(COALESCE(s.source_platform, '')) = 'website', s.record_id, NULL)) AS website_count,
             MIN(s.published_at) AS first_seen,
             MAX(s.published_at) AS last_seen,
             MAX(s.title) AS sample_title
-        FROM `{PROJECT_ID}.{DATASET_ID}.sponsors` s
-        CROSS JOIN UNNEST(s.classifications) c
+        FROM {VIEW_NAME} s
         WHERE {where_sql}
-        GROUP BY c.campaign_id
+        GROUP BY 1
         ORDER BY placement_count DESC, last_seen DESC
+        {limit_clause}
         """
         job_config = bigquery.QueryJobConfig(query_parameters=params) if params else None
         rows = list(self.client.query(sql, job_config=job_config).result())
@@ -6032,7 +6038,7 @@ class BigQueryDataService:
         """Fetch details, placements, and genuine Telegram 5-checkpoint performance curves for a campaign."""
         sql = f"""
         SELECT 
-            c.campaign_id,
+            s.campaign_id,
             s.record_id,
             s.publisher,
             s.title,
@@ -6042,14 +6048,13 @@ class BigQueryDataService:
             s.sponsors_raw,
             s.sponsorship_evidence,
             s.content_text,
-            COALESCE(c.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)]) AS sponsor,
-            c.final_industry AS industry,
-            s.record_id AS native_post_id
+            COALESCE(s.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)]) AS sponsor,
+            s.final_industry AS industry,
+            s.native_post_id
         FROM `{PROJECT_ID}.{DATASET_ID}.sponsors` s
-        CROSS JOIN UNNEST(s.classifications) c
         WHERE s.deleted_at IS NULL 
-          AND s.source_platform IN ('website', 'telegram')
-          AND c.campaign_id = @cid
+          AND ('website' IN UNNEST(s.source_platform) OR 'telegram' IN UNNEST(s.source_platform))
+          AND s.campaign_id = @cid
         ORDER BY s.published_at DESC
         """
         job_config = bigquery.QueryJobConfig(query_parameters=[
@@ -6065,7 +6070,7 @@ class BigQueryDataService:
         telegram_post_ids = []
 
         for r in rows:
-            is_tg = (r["source_platform"] == "telegram")
+            is_tg = "telegram" in (r["source_platform"] or [])
             if is_tg and r["native_post_id"]:
                 telegram_post_ids.append(r["native_post_id"])
             placements.append({
@@ -6079,7 +6084,7 @@ class BigQueryDataService:
                 "content_text": (r["content_text"] or "")[:300]
             })
 
-        # Fetch discrete 5-point checkpoints from raw_ingestion.telegram_metrics (asia-southeast1 location)
+        # Fetch discrete 5-point checkpoints from raw_ingestion.telegram_metrics (US location)
         checkpoint_data = {
             "checkpoints": ["1h", "3h", "8h", "24h", "48h"],
             "series": [],
@@ -6098,7 +6103,7 @@ class BigQueryDataService:
                 m_config = bigquery.QueryJobConfig(query_parameters=[
                     bigquery.ArrayQueryParameter("nids", "STRING", telegram_post_ids)
                 ])
-                m_rows = list(self.client.query(metrics_sql, job_config=m_config).result())
+                m_rows = list(self.client.query(metrics_sql, location="US", job_config=m_config).result())
                 
                 posts_metrics = {}
                 for mr in m_rows:
@@ -6186,8 +6191,8 @@ class BigQueryDataService:
         """Fetch list of distinct advertisers with placement counts, publisher usage, and platform breakdown."""
         where_conds = [
             "s.deleted_at IS NULL",
-            "s.source_platform IN ('website', 'telegram')",
-            "COALESCE(s.classifications[SAFE_OFFSET(0)].normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)]) IS NOT NULL"
+            "LOWER(COALESCE(s.source_platform, '')) IN ('website', 'telegram')",
+            "COALESCE(s.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)]) IS NOT NULL"
         ]
         params = []
         if start_date:
@@ -6197,29 +6202,29 @@ class BigQueryDataService:
             where_conds.append("DATE(s.published_at) <= @end_date")
             params.append(bigquery.ScalarQueryParameter("end_date", "DATE", end_date))
         if industry != "All":
-            where_conds.append("s.classifications[SAFE_OFFSET(0)].final_industry = @industry")
+            where_conds.append("s.final_industry = @industry")
             params.append(bigquery.ScalarQueryParameter("industry", "STRING", industry))
         if publisher != "All":
             where_conds.append("s.publisher = @publisher")
             params.append(bigquery.ScalarQueryParameter("publisher", "STRING", publisher))
         if search:
             q = f"%{search.strip().lower()}%"
-            where_conds.append("(LOWER(COALESCE(s.classifications[SAFE_OFFSET(0)].normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) LIKE @q OR LOWER(s.classifications[SAFE_OFFSET(0)].final_industry) LIKE @q)")
+            where_conds.append("(LOWER(COALESCE(s.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) LIKE @q OR LOWER(s.final_industry) LIKE @q)")
             params.append(bigquery.ScalarQueryParameter("q", "STRING", q))
         
         where_sql = " AND ".join(where_conds)
         sql = f"""
         SELECT 
-            COALESCE(s.classifications[SAFE_OFFSET(0)].normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)]) AS sponsor,
-            MAX(s.classifications[SAFE_OFFSET(0)].final_industry) AS industry,
+            COALESCE(s.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)]) AS sponsor,
+            MAX(s.final_industry) AS industry,
             COUNT(DISTINCT s.record_id) AS placement_count,
             COUNT(DISTINCT s.publisher) AS publisher_count,
             STRING_AGG(DISTINCT s.publisher, ', ' ORDER BY s.publisher) AS publishers,
-            COUNT(DISTINCT IF(s.source_platform = 'telegram', s.record_id, NULL)) AS telegram_count,
-            COUNT(DISTINCT IF(s.source_platform = 'website', s.record_id, NULL)) AS website_count,
+            COUNT(DISTINCT IF(LOWER(COALESCE(s.source_platform, '')) = 'telegram', s.record_id, NULL)) AS telegram_count,
+            COUNT(DISTINCT IF(LOWER(COALESCE(s.source_platform, '')) = 'website', s.record_id, NULL)) AS website_count,
             MIN(s.published_at) AS first_seen,
             MAX(s.published_at) AS last_seen
-        FROM `{PROJECT_ID}.{DATASET_ID}.sponsors` s
+        FROM {VIEW_NAME} s
         WHERE {where_sql}
         GROUP BY 1
         ORDER BY placement_count DESC, last_seen DESC
@@ -6249,14 +6254,14 @@ class BigQueryDataService:
         SELECT 
             s.publisher,
             COUNT(DISTINCT s.record_id) AS total_placements,
-            COUNT(DISTINCT IF(s.source_platform = 'website', s.record_id, NULL)) AS website_placements,
-            COUNT(DISTINCT IF(s.source_platform = 'telegram', s.record_id, NULL)) AS telegram_placements,
-            COUNT(DISTINCT COALESCE(s.classifications[SAFE_OFFSET(0)].normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) AS unique_sponsors,
-            COUNT(DISTINCT s.classifications[SAFE_OFFSET(0)].final_industry) AS unique_industries,
+            COUNT(DISTINCT IF(LOWER(COALESCE(s.source_platform, '')) = 'website', s.record_id, NULL)) AS website_placements,
+            COUNT(DISTINCT IF(LOWER(COALESCE(s.source_platform, '')) = 'telegram', s.record_id, NULL)) AS telegram_placements,
+            COUNT(DISTINCT COALESCE(s.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) AS unique_sponsors,
+            COUNT(DISTINCT s.final_industry) AS unique_industries,
             MIN(s.published_at) AS first_published,
             MAX(s.published_at) AS last_published
-        FROM `{PROJECT_ID}.{DATASET_ID}.sponsors` s
-        WHERE s.deleted_at IS NULL AND s.source_platform IN ('website', 'telegram')
+        FROM {VIEW_NAME} s
+        WHERE s.deleted_at IS NULL AND LOWER(COALESCE(s.source_platform, '')) IN ('website', 'telegram')
         GROUP BY 1
         ORDER BY total_placements DESC
         """
@@ -6281,6 +6286,7 @@ class BigQueryDataService:
 def fetch_monitor_overview(bq_service, days: int = 7, include_backfill: bool = False, run_id: Optional[str] = None):
     """Fetch pipeline monitor overview reflecting the 5 real production stages."""
     proj = bq_service.client.project
+    us_client = getattr(bq_service, "client_us", bq_service.client)
 
     q_runs = f"""
     SELECT
@@ -6298,7 +6304,7 @@ def fetch_monitor_overview(bq_service, days: int = 7, include_backfill: bool = F
     """
     runs = []
     try:
-        runs_raw = list(bq_service.client.query(q_runs).result())
+        runs_raw = list(us_client.query(q_runs).result())
         for r in runs_raw:
             runs.append({
                 "pipeline_run_id": r.pipeline_run_id,
@@ -6316,21 +6322,18 @@ def fetch_monitor_overview(bq_service, days: int = 7, include_backfill: bool = F
     tg_metrics_captured = 0
     tg_metrics_missed = 0
     tg_metrics_count = 0
-    tg_metrics_baseline = 0
     try:
         counts = list(us_client.query(f"""
             SELECT 
                 (SELECT COUNT(*) FROM `{proj}.raw_ingestion.telegram_posts`) as tg_posts,
-                (SELECT COUNT(*) FROM `{proj}.raw_ingestion.telegram_metrics` WHERE checkpoint != 'baseline' AND (status = 'captured' OR (views IS NOT NULL AND status != 'missed'))) as tg_metrics_captured,
-                (SELECT COUNT(*) FROM `{proj}.raw_ingestion.telegram_metrics` WHERE checkpoint != 'baseline' AND (status = 'missed' OR (views IS NULL AND status = 'missed'))) as tg_metrics_missed,
-                (SELECT COUNT(*) FROM `{proj}.raw_ingestion.telegram_metrics` WHERE checkpoint != 'baseline') as tg_metrics,
-                (SELECT COUNT(*) FROM `{proj}.raw_ingestion.telegram_metrics` WHERE checkpoint = 'baseline') as tg_metrics_baseline
+                (SELECT COUNT(*) FROM `{proj}.raw_ingestion.telegram_metrics` WHERE (status = 'captured' OR (views IS NOT NULL AND status != 'missed'))) as tg_metrics_captured,
+                (SELECT COUNT(*) FROM `{proj}.raw_ingestion.telegram_metrics` WHERE (status = 'missed' OR (views IS NULL AND status = 'missed'))) as tg_metrics_missed,
+                (SELECT COUNT(*) FROM `{proj}.raw_ingestion.telegram_metrics`) as tg_metrics
         """).result())[0]
         tg_posts_count = counts.tg_posts
         tg_metrics_captured = getattr(counts, "tg_metrics_captured", 0) or 0
         tg_metrics_missed = getattr(counts, "tg_metrics_missed", 0) or 0
         tg_metrics_count = counts.tg_metrics
-        tg_metrics_baseline = getattr(counts, "tg_metrics_baseline", 0) or 0
     except Exception as e:
         logger.warning(f"Failed to fetch telegram counts: {e}")
 
@@ -6381,7 +6384,6 @@ def fetch_monitor_overview(bq_service, days: int = 7, include_backfill: bool = F
                 "total_checkpoints": tg_metrics_count,
                 "captured": tg_metrics_captured,
                 "missed": tg_metrics_missed,
-                "baseline_observations": tg_metrics_baseline,
                 "interval": "10m"
             }
         },

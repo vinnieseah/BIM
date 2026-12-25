@@ -284,11 +284,9 @@ def process_website_item(
 
     src_platform = item.get("source_platform")
     if isinstance(src_platform, list):
-        source_platform = src_platform[0] if src_platform else "website"
-    elif isinstance(src_platform, str) and src_platform:
-        source_platform = src_platform
+        source_platform = [p for p in src_platform if p]
     else:
-        source_platform = "website"
+        source_platform = ["website"]
 
     sponsors_cleaned = normalize_sponsors_raw(item.get("sponsors_raw") or item.get("raw_sponsors"))
     sponsorship_evidence = str(item.get("sponsorship_evidence") or "").strip() or None
@@ -302,13 +300,17 @@ def process_website_item(
         "title": str(item.get("title") or "").strip() or None,
         "content_text": str(item.get("content_text") or item.get("content") or "").strip() or None,
         "published_at": pub_at_iso,
+        "published_end": None,
         "sponsors_raw": sponsors_cleaned,
         "media_urls": media_urls,
         "scraped_at": scraped_at_dt.isoformat(),
         "sponsorship_evidence": sponsorship_evidence,
         "sponsorship_status": str(item.get("sponsorship_status") or "confirmed"),
         "native_post_id": item.get("native_post_id"),
+        "native_url": content_url,
         "disclosure_type": item.get("disclosure_type") or "category_tag",
+        "campaign_id": None,
+        "package_id": None,
     }
 
     return record, None
@@ -509,7 +511,7 @@ def normalize_articles(articles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 content_text=str(item.get("content_text") or item.get("content") or ""),
                 raw_sponsors=item.get("sponsors_raw") or item.get("raw_sponsors") or [],
                 sponsorship_evidence=str(item.get("sponsorship_evidence") or ""),
-                source_platform=item.get("source_platform") or "website",
+                source_platform=item.get("source_platform") or ["website"],
                 content_type=str(item.get("content_type") or "article"),
                 media_urls=item.get("media_urls"),
                 native_post_id=item.get("native_post_id"),

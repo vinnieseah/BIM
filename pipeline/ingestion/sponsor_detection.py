@@ -278,7 +278,7 @@ def enrich_from_known_articles(
                     bq = get_bigquery_client()
                     q = f"""
                     SELECT sponsors_raw FROM `{config.GCP_PROJECT}.{config.BQ_DATASET}.{config.BQ_SPONSORS_TABLE}`
-                    WHERE content_url IN (@u, @u_slash, @raw_u) OR native_url IN (@u, @u_slash, @raw_u)
+                    WHERE content_url IN (@u, @u_slash, @raw_u)
                     LIMIT 1
                     """
                     job_cfg = bigquery.QueryJobConfig(query_parameters=[

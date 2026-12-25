@@ -68,15 +68,12 @@ CHANNEL_SOURCE_IDS: Dict[str, str] = {
     "mothershipsg": "1123464890",
     "biztimes": "1194346770",
     "thebusiness times": "1194346770",
-    "thebusinesstimes": "1194346770",
     "vulcanpost": "1145904591",
     "eight_days": "1462445864",
-    "eightdayssg": "1462445864",
     "mustsharenews": "1339875051",
     "thestraitstimes": "1078243199",
     "asiaonecom": "1246406601",
     "ricemedia": "1286394806",
-    "cnalatest": "1395859122",
 }
 
 
@@ -379,6 +376,9 @@ def clean_sponsor_name(value: Any) -> Optional[str]:
     # Reject non-commercial journalistic phrases
     if any(p in s.lower() for p in NON_SPONSOR_PHRASES):
         return None
+    # Handle known social handles and commercial aliases
+    if s.lower() in ("@fourstarsg", "fourstarsg", "@fourstarmattress", "fourstarmattress"):
+        return "Four Star Industries"
     return s
 
 
@@ -444,7 +444,7 @@ def build_sponsored_record(
     content_text: str,
     raw_sponsors: List[str],
     sponsorship_evidence: str = "",
-    source_platform: Optional[Any] = None,
+    source_platform: Optional[List[str]] = None,
     content_type: str = "article",
     media_urls: Optional[List[str]] = None,
     native_post_id: Optional[str] = None,
@@ -462,26 +462,22 @@ def build_sponsored_record(
 
     cleaned_sponsors = normalize_sponsors_raw(raw_sponsors)
 
-    # Standardize source_platform to scalar STRING ('website' or 'telegram')
-    if isinstance(source_platform, (list, tuple, set)) and source_platform:
-        platform_str = str(list(source_platform)[0]).lower()
-    elif isinstance(source_platform, str) and source_platform:
-        platform_str = source_platform.lower()
-    else:
-        platform_str = "website"
-
     return {
         "record_id": rec_id,
-        "source_platform": platform_str,
+        "source_platform": source_platform or ["website"],
         "content_type": content_type,
         "publisher": canon_pub,
         "content_url": c_url,
         "title": title.strip() if title else None,
         "content_text": content_text.strip() if content_text else None,
         "published_at": pub_at_utc.isoformat() if pub_at_utc else None,
+        "published_end": None,
         "sponsors_raw": cleaned_sponsors,
+        "media_urls": media_urls or [],
         "scraped_at": scraped_at_utc.isoformat(),
         "sponsorship_evidence": sponsorship_evidence.strip() if sponsorship_evidence else None,
         "sponsorship_status": "confirmed" if cleaned_sponsors or sponsorship_evidence else "potential",
-        "review_status": "PENDING",
+        "native_post_id": native_post_id,
+        "native_url": c_url,
+        "disclosure_type": "explicit_disclosure" if sponsorship_evidence else "category_tag",
     }
