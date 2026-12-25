@@ -251,6 +251,20 @@ def merge_industry_output(
         classifications = S.classifications
     """
 
+    classification_struct_type = bigquery.StructQueryParameterType(
+        bigquery.ScalarQueryParameterType(bigquery.enums.SqlTypeNames.STRING, name="output_id"),
+        bigquery.ScalarQueryParameterType(bigquery.enums.SqlTypeNames.STRING, name="resolved_sponsor_id"),
+        bigquery.ScalarQueryParameterType(bigquery.enums.SqlTypeNames.STRING, name="normalized_sponsor"),
+        bigquery.ScalarQueryParameterType(bigquery.enums.SqlTypeNames.STRING, name="final_industry"),
+        bigquery.ScalarQueryParameterType(bigquery.enums.SqlTypeNames.FLOAT64, name="confidence_score"),
+        bigquery.ScalarQueryParameterType(bigquery.enums.SqlTypeNames.STRING, name="review_flag"),
+        bigquery.ScalarQueryParameterType(bigquery.enums.SqlTypeNames.STRING, name="method"),
+        bigquery.ScalarQueryParameterType(bigquery.enums.SqlTypeNames.STRING, name="resolution_status"),
+        bigquery.ScalarQueryParameterType(bigquery.enums.SqlTypeNames.STRING, name="processed_at"),
+        bigquery.ScalarQueryParameterType(bigquery.enums.SqlTypeNames.STRING, name="campaign_id"),
+        bigquery.ScalarQueryParameterType(bigquery.enums.SqlTypeNames.STRING, name="package_id"),
+    )
+
     job_config = bigquery.QueryJobConfig(
         query_parameters=[
             bigquery.ArrayQueryParameter(
@@ -270,7 +284,7 @@ def merge_industry_output(
                         bigquery.ScalarQueryParameter("processed_at", bigquery.enums.SqlTypeNames.STRING, r["processed_at"]),
                         bigquery.ArrayQueryParameter(
                             "classifications",
-                            bigquery.enums.SqlTypeNames.STRUCT,
+                            classification_struct_type,
                             [
                                 bigquery.StructQueryParameter(
                                     None,
@@ -407,6 +421,11 @@ def merge_metrics(
       )
     """
 
+    reaction_breakdown_type = bigquery.StructQueryParameterType(
+        bigquery.ScalarQueryParameterType(bigquery.enums.SqlTypeNames.STRING, name="emoji"),
+        bigquery.ScalarQueryParameterType(bigquery.enums.SqlTypeNames.INT64, name="count"),
+    )
+
     job_config = bigquery.QueryJobConfig(
         query_parameters=[
             bigquery.ArrayQueryParameter(
@@ -428,7 +447,7 @@ def merge_metrics(
                         bigquery.ScalarQueryParameter("status", bigquery.enums.SqlTypeNames.STRING, str(o["status"])),
                         bigquery.ArrayQueryParameter(
                             "reaction_breakdown",
-                            bigquery.enums.SqlTypeNames.STRUCT,
+                            reaction_breakdown_type,
                             [
                                 bigquery.StructQueryParameter(
                                     None,

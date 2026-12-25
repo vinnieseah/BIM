@@ -23,9 +23,9 @@ The authoritative data layer consists of exactly **five physical tables** (59 to
 |---|---|---|---|---|---|---|---|
 | `branded_content.sponsors` | `branded_content` | Unified commercial placements (Website & Telegram) | `record_id` | 14 | 1,105 | 1,093 (12 soft-deleted) | **PASSED (0 dupes)** |
 | `branded_content.dictionary` | `branded_content` | Canonical sponsor dictionary, aliases & hierarchy | `sponsor_id` | 6 | 1,890 | 1,890 | **PASSED (0 dupes)** |
-| `raw_ingestion.telegram_posts` | `raw_ingestion` | Raw ingested Telegram messages from 9 channels | `post_id` | 15 | 29,499 | 29,499 | **PASSED (0 dupes)** |
-| `raw_ingestion.telegram_metrics` | `raw_ingestion` | 1h, 3h, 8h, 24h, 48h performance checkpoints | `record_id` | 12 | 237 | 237 | **PASSED (0 dupes)** |
-| `raw_ingestion.operations_log` | `raw_ingestion` | Immutable system telemetry and audit log | `event_id` | 12 | 270 | 270 | **PASSED (0 dupes)** |
+| `raw_ingestion.telegram_posts` | `raw_ingestion` | Raw ingested Telegram messages from 9 channels | `post_id` | 15 | 29,501 | 29,501 | **PASSED (0 dupes)** |
+| `raw_ingestion.telegram_metrics` | `raw_ingestion` | 1h, 3h, 8h, 24h, 48h performance checkpoints | `record_id` | 12 | 239 | 239 | **PASSED (0 dupes)** |
+| `raw_ingestion.operations_log` | `raw_ingestion` | Immutable system telemetry and audit log | `event_id` | 12 | 271 | 271 | **PASSED (0 dupes)** |
 
 ---
 
@@ -143,9 +143,9 @@ All required deliverables are generated and verified in `BIM_Stage_1_5_Productio
 2. `02_All_Sponsored_Placements.xlsx` (1,093 normalized placements with dedicated `Exploded_Classifications` and `Multi_Sponsor_Placements` tabs)
 3. `03_All_Campaigns.xlsx` (124 active campaigns with strictly 1 row per campaign, 291 campaign placements)
 4. `04_All_Packages.xlsx` (108 cross-channel commercial syndication packages, 234 package placements)
-5. `05_Telegram_Raw_Posts.csv` (All 29,499 ingested raw Telegram posts)
-6. `06_Telegram_Metrics.xlsx` (All 237 checkpoint observations, 0 duplicate keys, checkpoint performance aggregations)
-7. `07_Ingestion_and_Operations.xlsx` (Complete operations log, ingestion trends, and Apify task configs)
+5. `05_Telegram_Raw_Posts.csv` (All 29,501 ingested raw Telegram posts)
+6. `06_Telegram_Metrics.xlsx` (All 239 checkpoint observations, 0 duplicate keys, checkpoint performance aggregations)
+7. `07_Ingestion_and_Operations.xlsx` (Complete operations log with all 271 audit events, ingestion trends, and Apify task configs)
 8. `08_Database_Integrity.xlsx` (Primary key audits, schema compliance, live duplicate key verification [0 dupes], and 100% publisher compliance)
 9. `09_Codebase_Cleanup.md` (Cleanup inventory, 4-stage classifier details, and repository manifest)
 10. `10_Final_Acceptance_Report.md` (This document)
