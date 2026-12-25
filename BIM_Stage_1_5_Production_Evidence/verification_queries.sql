@@ -149,3 +149,57 @@ SELECT
   parent_sponsor_id
 FROM `asiaone-generative-ai.branded_content.dictionary`
 WHERE sponsor_id = parent_sponsor_id;
+
+
+-- ------------------------------------------------------------------------------
+-- 10. STRICT 72-HOUR MAXIMUM COMMERCIAL PACKAGE SPAN AUDIT
+-- Must return 0 rows (all commercial packages must span <= 72.0 hours)
+-- ------------------------------------------------------------------------------
+SELECT 
+  c.package_id,
+  c.campaign_id,
+  s.publisher,
+  ANY_VALUE(c.normalized_sponsor) AS sponsor,
+  MIN(s.published_at) AS package_start,
+  MAX(s.published_at) AS package_end,
+  ROUND(TIMESTAMP_DIFF(MAX(s.published_at), MIN(s.published_at), SECOND) / 3600.0, 2) AS span_hours,
+  COUNT(DISTINCT s.record_id) AS placement_count
+FROM `asiaone-generative-ai.branded_content.sponsors` s,
+UNNEST(s.classifications) c
+WHERE c.package_id IS NOT NULL AND s.deleted_at IS NULL
+GROUP BY c.package_id, c.campaign_id, s.publisher
+HAVING span_hours > 72.0;
+
+-- ------------------------------------------------------------------------------
+-- 11. TELEGRAM SPONSORSHIP FLAG AUDIT
+-- Must return 0 NULLs; exactly 375 TRUE and 29,157 FALSE across 29,532 posts
+-- ------------------------------------------------------------------------------
+SELECT 
+  is_sponsored,
+  COUNT(*) AS post_count
+FROM `asiaone-generative-ai.raw_ingestion.telegram_posts`
+GROUP BY is_sponsored;
+
+-- ------------------------------------------------------------------------------
+-- 12. RESOLUTION STATUS AUDIT ON ACTIVE PLACEMENTS
+-- Must return 0 rows with NULL or 'Unresolved'
+-- ------------------------------------------------------------------------------
+SELECT 
+  c.resolution_status,
+  COUNT(*) AS classification_count
+FROM `asiaone-generative-ai.branded_content.sponsors` s,
+UNNEST(s.classifications) c
+WHERE s.deleted_at IS NULL
+GROUP BY c.resolution_status;
+
+-- ------------------------------------------------------------------------------
+-- 13. WEBSITE-TELEGRAM LINKING AUDIT
+-- Must return exactly 31 linked Telegram posts
+-- ------------------------------------------------------------------------------
+SELECT 
+  post_id,
+  channel,
+  published_at,
+  linked_article_ids
+FROM `asiaone-generative-ai.raw_ingestion.telegram_posts`
+WHERE ARRAY_LENGTH(linked_article_ids) > 0;

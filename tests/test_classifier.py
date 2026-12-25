@@ -173,6 +173,52 @@ def test_campaign_and_package_clustering():
     assert r3["package_id"] is None
 
 
+def test_package_clustering_strict_72h_constraint():
+    from pipeline.classifier.campaigns import cluster_campaigns_and_packages
+    recs = [
+        {
+            "record_id": "p_early",
+            "publisher": "Mothership",
+            "title": "Mega Sale Event across Singapore malls",
+            "published_at": "2026-10-01T10:00:00Z",
+            "sponsors_raw": ["CapitaLand"],
+            "content_url": "https://mothership.sg/megasale-1",
+        },
+        {
+            "record_id": "p_within_72h",
+            "publisher": "Mothership",
+            "title": "Mega Sale Event second announcement",
+            "published_at": "2026-10-03T10:00:00Z", # 48 hours later (<= 72h)
+            "sponsors_raw": ["CapitaLand"],
+            "content_url": "https://mothership.sg/megasale-2",
+        },
+        {
+            "record_id": "p_after_72h",
+            "publisher": "Mothership",
+            "title": "Mega Sale Event late wrapup",
+            "published_at": "2026-10-06T12:00:00Z", # 122 hours later (> 72h from p_early, 74h from p_within)
+            "sponsors_raw": ["CapitaLand"],
+            "content_url": "https://mothership.sg/megasale-3",
+        },
+    ]
+
+    clustered = cluster_campaigns_and_packages(recs)
+    p1 = next(r for r in clustered if r["record_id"] == "p_early")
+    p2 = next(r for r in clustered if r["record_id"] == "p_within_72h")
+    p3 = next(r for r in clustered if r["record_id"] == "p_after_72h")
+
+    # p1 and p2 should share campaign and package (48h span)
+    assert p1["campaign_id"] is not None
+    assert p1["campaign_id"] == p2["campaign_id"]
+    assert p1["package_id"] is not None
+    assert p1["package_id"] == p2["package_id"]
+
+    # p3 shares campaign (within 14-day window) but exceeds 72h from p1, and alone in its window -> package_id must be None!
+    assert p3["campaign_id"] == p1["campaign_id"]
+    assert p3["package_id"] is None
+
+
+
 def test_multi_sponsor_independent_classification(mock_dictionary):
     from pipeline.classifier.classify import classify_record
     record = {

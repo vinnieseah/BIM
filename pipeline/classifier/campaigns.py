@@ -181,14 +181,53 @@ def cluster_campaigns_and_packages(
                     pub_recs[pub].append(cr)
 
                 for pub, p_list in pub_recs.items():
-                    if len(p_list) >= 2:
-                        pkg_raw = f"{pub}:{camp_id}"
-                        pkg_id = f"pkg_{hashlib.sha256(pkg_raw.encode()).hexdigest()[:12]}"
-                        for pr in p_list:
-                            pr["package_id"] = pkg_id
-                    else:
-                        for pr in p_list:
-                            pr["package_id"] = None
+                    # Sort placements chronologically and partition into strict 72-hour windows
+                    def get_dt(rec):
+                        d = rec.get("published_at")
+                        if isinstance(d, str):
+                            try:
+                                return datetime.fromisoformat(d.replace("Z", "+00:00"))
+                            except Exception:
+                                pass
+                        return d
+
+                    valid_plist = [pr for pr in p_list if get_dt(pr) is not None]
+                    invalid_plist = [pr for pr in p_list if get_dt(pr) is None]
+                    for pr in invalid_plist:
+                        pr["package_id"] = None
+
+                    valid_plist.sort(key=get_dt)
+
+                    pkg_batches: List[List[Dict[str, Any]]] = []
+                    curr_batch: List[Dict[str, Any]] = []
+                    curr_start: Optional[datetime] = None
+
+                    for pr in valid_plist:
+                        p_dt = get_dt(pr)
+                        if not curr_batch:
+                            curr_batch = [pr]
+                            curr_start = p_dt
+                        else:
+                            # Strict 72-hour maximum span from start of package
+                            if (p_dt - curr_start).total_seconds() <= 72 * 3600:
+                                curr_batch.append(pr)
+                            else:
+                                pkg_batches.append(curr_batch)
+                                curr_batch = [pr]
+                                curr_start = p_dt
+                    if curr_batch:
+                        pkg_batches.append(curr_batch)
+
+                    for batch in pkg_batches:
+                        if len(batch) >= 2:
+                            batch_start_str = str(batch[0].get("published_at") or "unknown")
+                            pkg_raw = f"{pub}:{camp_id}:{batch_start_str}"
+                            pkg_id = f"pkg_{hashlib.sha256(pkg_raw.encode()).hexdigest()[:12]}"
+                            for pr in batch:
+                                pr["package_id"] = pkg_id
+                        else:
+                            for pr in batch:
+                                pr["package_id"] = None
 
                 updated_records.extend(cluster_recs)
             else:
@@ -201,7 +240,7 @@ def cluster_campaigns_and_packages(
     return updated_records
 
 
-def run_campaign_clustering(save: bool = True, lookback_days: int = 180) -> int:
+def run_campaign_clustering(save: bool = True, lookback_days: int = 400) -> int:
     """
     Fetches recent sponsored placements, calculates campaign and package clusters,
     and updates BigQuery table's nested classifications STRUCT at the (record_id, output_id) level,
@@ -257,7 +296,6 @@ def run_campaign_clustering(save: bool = True, lookback_days: int = 180) -> int:
               FROM UNNEST(T.classifications) c
             )
             WHERE T.record_id IN (SELECT DISTINCT record_id FROM UNNEST(@records))
-              AND NOT (UPPER(COALESCE(T.review_status, '')) IN ('COMPLETED', 'APPROVED', 'REJECTED'))
             """
             from google.cloud import bigquery
             job_config = bigquery.QueryJobConfig(
