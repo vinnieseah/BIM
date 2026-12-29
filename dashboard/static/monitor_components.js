@@ -208,38 +208,44 @@
       return node;
     }
 
-    if (byId.website_ingestion || byId.telegram_discovery) {
+    if (byId.website_ingestion || byId.telegram_discovery || byId.social_ingestion) {
       // Production Ingestion & Serving Pipeline (Parallel Execution DAG)
       const X0 = 24;
-      const X1 = 280;
-      const X2 = 560;
+      const X1 = 290;
+      const X2 = 580;
       
-      const Y_web = 36;
-      const Y_tg = 96;
-      const Y_clf = 66;
-      const Y_bq = 66;
-      const Y_met = 156;
+      const Y_web = 34;
+      const Y_tg = 86;
+      const Y_soc = 138;
+      const Y_clf = 86;
+      const Y_bq = 86;
+      const Y_met = 200;
+      const Y_socmet = 252;
 
       groups.push({
         id: "g_ing",
-        label: "Production Ingestion & Serving Pipeline (Parallel Sources & Independent Tracking)",
+        label: "Production Ingestion & Serving Pipeline (Website, Telegram & Social Media)",
         x: 12,
         y: 14,
-        w: 800,
-        h: 218,
+        w: 810,
+        h: 300,
         cls: ""
       });
 
-      const nWeb = addStageNode("website_ingestion", "Website Ingestion (9 Apify)", X0, Y_web, { w: 220 });
-      const nTg = addStageNode("telegram_discovery", "Hourly Telegram (MTProto)", X0, Y_tg, { w: 220 });
-      const nClf = addStageNode("classifier", "Sponsor Classification & Grouping", X1, Y_clf, { w: 240 });
-      const nBq = addStageNode("bigquery_updates", "BigQuery Updates", X2, Y_bq, { w: 190 });
-      const nMet = addStageNode("telegram_metrics", "Telegram Checkpoint Tracking (10m)", X0, Y_met, { w: 220 });
+      const nWeb = addStageNode("website_ingestion", "Website Ingestion (9 Apify)", X0, Y_web, { w: 230 });
+      const nTg = addStageNode("telegram_discovery", "Continuous Telegram (MTProto 24/7)", X0, Y_tg, { w: 230 });
+      const nSoc = addStageNode("social_ingestion", "Social Media Ingestion (FB, IG, TikTok)", X0, Y_soc, { w: 230 });
+      const nClf = addStageNode("classifier", "Sponsor Classification & Grouping", X1, Y_clf, { w: 250 });
+      const nBq = addStageNode("bigquery_updates", "BigQuery Updates", X2, Y_bq, { w: 200 });
+      const nMet = addStageNode("telegram_metrics", "Telegram Checkpoint Tracking (1h-48h)", X0, Y_met, { w: 230 });
+      const nSocMet = addStageNode("social_metrics", "Social 15-Day Checkpoint Tracking", X0, Y_socmet, { w: 230 });
 
       if (nWeb && nClf) edges.push({ from: nWeb, to: nClf, type: "solid", label: "articles" });
       if (nTg && nClf) edges.push({ from: nTg, to: nClf, type: "solid", label: "messages" });
+      if (nSoc && nClf) edges.push({ from: nSoc, to: nClf, type: "solid", label: "social posts" });
       if (nClf && nBq) edges.push({ from: nClf, to: nBq, type: "solid", label: "unified" });
       if (nMet && nBq) edges.push({ from: nMet, to: nBq, type: "dashed", label: "1h-48h" });
+      if (nSocMet && nBq) edges.push({ from: nSocMet, to: nBq, type: "dashed", label: "baseline-15d" });
     } else if (isStandaloneClf) {
       // Standalone Classifier Execution Workflow DAG (no fabricated ingestion path)
       groups.push({ id: "g_clf", label: "BIM V2.2 Classifier Execution", x: 18, y: 18, w: 562, h: 112, cls: "" });
@@ -280,211 +286,18 @@
         if (nRev && nDash) edges.push({ from: nRev, to: nDash, type: "dashed", label: "industry_output", labelT: 0.46 });
       }
     } else {
-      // Sequential Ingestion Workflow DAG with explicit Huginn Discovery stage
-      const X0 = 22;
-      const X1 = 176;
-      const X2 = 330;
-      let XHug = 538;
-      let X3 = 724;
-      let grpW = 890;
-      let grpH = 92;
-
-      let sourceNodesAdded = [];
-      let tgFrame = null;
-
-      if (sourceExpanded && sources.length) {
-        const websites = sources.filter(function (s) { return s.source_type === "website"; });
-        const metaSrc = sources.filter(function (s) { return s.source_type === "meta"; });
-        const tgSrc = sources.filter(function (s) { return s.source_type === "telegram"; });
-
-        const gx = X2;
-        const gy = 30;
-        const webCols = 3;
-        const webRows = Math.max(1, Math.ceil(websites.length / webCols));
-        const colGap = 10;
-        const rowGap = 8;
-        const innerPadX = 14;
-        const webGridH = webRows * SH + (webRows - 1) * rowGap;
-        const gw = innerPadX * 2 + webCols * SW + (webCols - 1) * colGap;
-        const metaRowY = gy + 22 + webGridH + 12;
-        const gh = 22 + webGridH + 12 + SH + 14;
-
-        tgFrame = {
-          id: "g_sources",
-          label: `Source Scrapers (${sources.length} parallel tasks)`,
-          x: gx,
-          y: gy,
-          w: gw,
-          h: gh,
-          cls: "is-taskgroup",
-          toggleAction: "collapse",
-        };
-        XHug = gx + gw + 26;
-        X3 = XHug + 166 + 24;
-        grpW = (X3 + 166 + 16) - 12;
-        grpH = Math.max(114, gh + 32);
-
-        websites.forEach(function (s, idx) {
-          const rIdx = Math.floor(idx / webCols);
-          const cIdx = idx % webCols;
-          const pres = _sourceNodePresentation(s);
-          const sn = {
-            key: "source:" + s.publisher,
-            kind: "source",
-            id: s.publisher,
-            label: s.publisher,
-            status: pres.statusCode,
-            sub: pres.sub,
-            x: gx + innerPadX + cIdx * (SW + colGap),
-            y: gy + 22 + rIdx * (SH + rowGap),
-            w: SW,
-            h: SH,
-            dimmed: pres.statusCode === "SKIPPED",
-            isSourceNode: true,
-          };
-          nodes.push(sn);
-          sourceNodesAdded.push({ node: sn, track: "website" });
-        });
-
-        metaSrc.forEach(function (s, idx) {
-          const pres = _sourceNodePresentation(s);
-          const sn = {
-            key: "source:" + s.publisher,
-            kind: "source",
-            id: s.publisher,
-            label: s.publisher,
-            status: pres.statusCode,
-            sub: pres.sub,
-            x: gx + innerPadX + idx * (SW + colGap),
-            y: metaRowY,
-            w: SW,
-            h: SH,
-            dimmed: pres.statusCode === "SKIPPED",
-            isSourceNode: true,
-          };
-          nodes.push(sn);
-          sourceNodesAdded.push({ node: sn, track: "meta" });
-        });
-
-        tgSrc.forEach(function (s, idx) {
-          const pres = _sourceNodePresentation(s);
-          const sn = {
-            key: "source:" + s.publisher,
-            kind: "source",
-            id: s.publisher,
-            label: s.publisher,
-            status: pres.statusCode,
-            sub: pres.sub,
-            x: gx + innerPadX + (metaSrc.length + idx) * (SW + colGap),
-            y: metaRowY,
-            w: SW,
-            h: SH,
-            dimmed: pres.statusCode === "SKIPPED",
-            isSourceNode: true,
-          };
-          nodes.push(sn);
-          sourceNodesAdded.push({ node: sn, track: "telegram" });
-        });
-      }
-
-      const rowY = sourceExpanded && tgFrame ? Math.round(tgFrame.y + tgFrame.h / 2 - NH / 2) : 42;
-      const g1Label = (options && options.ingestionGroupLabel) || "Weekly Ingestion Workflow";
-      groups.push({ id: "g_ing", label: g1Label, x: 12, y: 16, w: grpW, h: grpH, cls: "" });
-      if (tgFrame) groups.push(tgFrame);
-
-      const nTrig = addStageNode("trigger", "Trigger", X0, rowY, { w: 134 });
-      const nPre = addStageNode("apify_preflight", "Apify Preflight", X1, rowY, { w: 134 });
-      const nHug = addStageNode("huginn_discovery", "Huginn Discovery", XHug, rowY, { w: 164 });
-      const nBq = addStageNode("bigquery_ingestion", "BigQuery Ingestion", X3, rowY, { w: 166 });
-
-      if (nTrig && nPre) edges.push({ from: nTrig, to: nPre, type: nPre.status === "SKIPPED" ? "dim" : "solid" });
-
-      const postScrapTarget = nHug || nBq;
-      if (sourceExpanded && sourceNodesAdded.length && nPre && postScrapTarget) {
-        const midLeftTargets = sourceNodesAdded.filter(function (item) {
-          return item.node.x === sourceNodesAdded[0].node.x;
-        });
-        midLeftTargets.forEach(function (item) {
-          edges.push({ from: nPre, to: item.node, type: item.node.status === "SKIPPED" ? "dim" : "solid" });
-        });
-        const rightEdgeX = Math.max.apply(null, sourceNodesAdded.map(function (i) { return i.node.x; }));
-        sourceNodesAdded.forEach(function (item) {
-          if (item.node.x === rightEdgeX || item.track === "meta" || item.track === "telegram") {
-            edges.push({ from: item.node, to: postScrapTarget, type: item.node.status === "SKIPPED" ? "dim" : "solid" });
-          }
-        });
-      } else {
-        const nScrap = addStageNode("source_scrapers", "Source Scrapers", X2, rowY, { w: 186, expandableGroup: true });
-        if (nPre && nScrap) edges.push({ from: nPre, to: nScrap, type: nScrap.status === "SKIPPED" ? "dim" : "solid" });
-        if (nScrap && postScrapTarget) edges.push({ from: nScrap, to: postScrapTarget, type: nScrap.status === "SKIPPED" ? "dim" : "solid" });
-      }
-      if (nHug && nBq) edges.push({ from: nHug, to: nBq, type: nHug.status === "SKIPPED" ? "dim" : "solid" });
-
-      // Workflow B: BIM V2.2 Classifier placed cleanly underneath Huginn + BigQuery Ingestion
-      const clfY = groups[0].y + groups[0].h + 64;
-      const clfX = XHug;
-      const revX = X3;
-      const clfW = 162;
-      const clfStatusObj = byId.classifier;
-      const clfLabel = (isLatestView && classifierAttached === false && clfStatusObj && clfStatusObj.status !== "UNKNOWN")
-        ? "BIM V2.2 Classifier (Latest Run)"
-        : "BIM V2.2 Classifier Workflow";
-
-      const gClfW = (revX + 166 + 14) - (clfX - 14);
-      groups.push({ id: "g_clf", label: clfLabel, x: clfX - 14, y: clfY - 24, w: gClfW, h: 88, cls: "" });
-      const nClf = addStageNode("classifier", "BIM V2.2 Classifier", clfX, clfY, { w: 164 });
-
-      // Review Routing node strictly shows routing execution status, separate from live backlog queue node
-      const revSt = byId.review_routing;
-      const revExecStatus = (revSt && revSt.metrics && revSt.metrics.execution_status) || (revSt && revSt.status) || "UNKNOWN";
-      const revExecSub = (revSt && revSt.metrics && revSt.metrics.execution_summary) || (revSt && revSt.summary) || "--";
-      const nRev = addStageNode("review_routing", "Review Routing", revX, clfY, {
-        w: 166,
-        statusOverride: revExecStatus,
-        subOverride: revExecSub,
-      });
-      if (nClf && nRev) edges.push({ from: nClf, to: nRev, type: "solid" });
-
-      if (nBq && nClf) {
-        edges.push({
-          from: nBq,
-          to: nClf,
-          mode: "vertical",
-          type: classifierAttached ? "solid" : "dashed",
-          label: classifierAttached ? "workflow handoff" : "sponsors",
-          labelT: 0.30,
-        });
-      }
-
-      // Group C: Live Operational State — ONLY shown on the Latest Operational Graph view
-      if (isLatestView) {
-        const anchorRight = Math.max(X3 + 166, revX + 166);
-        const liveX = anchorRight + 116;
-        const liveW = 168;
-        groups.push({ id: "g_live", label: "Live Operational State", x: liveX - 14, y: 16, w: liveW + 28, h: (clfY + NH + 14) - 16, cls: "is-live" });
-        const nDash = addStageNode("dashboard_availability", "Dashboard Serving", liveX, rowY, { w: liveW });
-        const pendingCnt = revSt && revSt.metrics ? revSt.metrics.live_pending_count : null;
-        const liveWarn = Boolean(revSt && revSt.metrics && revSt.metrics.live_backlog_warning);
-        const nQueue = {
-          key: "stage:review_queue_live",
-          kind: "stage",
-          id: "review_queue_live",
-          label: "Review Queue (Live)",
-          status: liveWarn ? "WARN" : "PASS",
-          sub: pendingCnt !== null && pendingCnt !== undefined
-            ? `${pendingCnt} pending`
-            : "Queue clear",
-          x: liveX,
-          y: clfY,
-          w: liveW,
-          h: NH,
-        };
-        nodes.push(nQueue);
-
-        if (nBq && nDash) edges.push({ from: nBq, to: nDash, type: "dashed", label: "sponsors", labelT: 0.56 });
-        if (nRev && nDash) edges.push({ from: nRev, to: nDash, type: "dashed", label: "industry_output", labelT: 0.44 });
-        if (nRev && nQueue) edges.push({ from: nRev, to: nQueue, type: "dashed", label: "dashboard_review", labelT: 0.55 });
-      }
+      // Fallback 5-Stage Production Ingestion Pipeline
+      const X0 = 24, X1 = 200, X2 = 380, X3 = 560, X4 = 740, rowY = 54;
+      groups.push({ id: "g_ing", label: "Production Ingestion Pipeline (5 Stages)", x: 12, y: 18, w: 920, h: 100, cls: "" });
+      const nWeb = addStageNode("website_ingestion", "Website Ingestion", X0, rowY, { w: 160 });
+      const nTg = addStageNode("telegram_discovery", "Telegram Discovery", X1, rowY, { w: 160 });
+      const nMet = addStageNode("telegram_metrics", "Checkpoint Tracking", X2, rowY, { w: 160 });
+      const nClf = addStageNode("classifier", "Sponsor Classifier", X3, rowY, { w: 160 });
+      const nBq = addStageNode("bigquery_updates", "BigQuery Updates", X4, rowY, { w: 160 });
+      if (nWeb && nTg) edges.push({ from: nWeb, to: nTg, type: "solid" });
+      if (nTg && nMet) edges.push({ from: nTg, to: nMet, type: "solid" });
+      if (nMet && nClf) edges.push({ from: nMet, to: nClf, type: "solid" });
+      if (nClf && nBq) edges.push({ from: nClf, to: nBq, type: "solid" });
     }
 
     // Compute tight world bounding box

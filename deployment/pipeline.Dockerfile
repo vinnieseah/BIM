@@ -6,8 +6,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy application files
-COPY . .
+# Copy application files (selective to keep image minimal)
+COPY pipeline/ ./pipeline/
 
 # Default entrypoint runs the unified BIM pipeline CLI
 ENTRYPOINT ["python", "-m", "pipeline.main"]

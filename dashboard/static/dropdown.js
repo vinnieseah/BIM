@@ -519,4 +519,296 @@
     }
   };
 
+  // Apple-styled unified enhancement for standard select elements (used across index & pipeline monitor)
+  class AppleDropdownInstance {
+    constructor(selectEl, options = {}) {
+      this.select = selectEl;
+      this.options = options;
+      this.isOpen = false;
+      this.highlightedIndex = -1;
+      this.filterTerm = '';
+      this.init();
+    }
+
+    init() {
+      if (this.select.dataset.appleEnhanced === 'true') return;
+      this.select.dataset.appleEnhanced = 'true';
+
+      this.container = document.createElement('div');
+      this.container.className = 'apple-dropdown-container';
+      if (this.select.id) this.container.dataset.for = this.select.id;
+      if (this.select.className) {
+        this.container.classList.add(...this.select.className.split(' ').filter(c => c && c !== 'platform' && c !== 'filter-select' && c !== 'dict-select'));
+      }
+      if (this.select.closest('.darkpanel')) this.container.classList.add('darkpanel');
+
+      this.trigger = document.createElement('button');
+      this.trigger.type = 'button';
+      this.trigger.className = 'apple-dropdown-trigger';
+      this.trigger.setAttribute('aria-haspopup', 'listbox');
+      this.trigger.setAttribute('aria-expanded', 'false');
+
+      this.label = document.createElement('span');
+      this.label.className = 'apple-dropdown-label';
+
+      this.chevron = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      this.chevron.setAttribute('class', 'apple-dropdown-chevron');
+      this.chevron.setAttribute('viewBox', '0 0 24 24');
+      this.chevron.setAttribute('fill', 'none');
+      this.chevron.setAttribute('stroke', 'currentColor');
+      this.chevron.setAttribute('stroke-width', '2.5');
+      this.chevron.setAttribute('stroke-linecap', 'round');
+      this.chevron.setAttribute('stroke-linejoin', 'round');
+      const polyline = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+      polyline.setAttribute('points', '6 9 12 15 18 9');
+      this.chevron.appendChild(polyline);
+
+      this.trigger.appendChild(this.label);
+      this.trigger.appendChild(this.chevron);
+
+      this.menu = document.createElement('div');
+      this.menu.className = 'apple-dropdown-menu';
+      this.menu.setAttribute('role', 'listbox');
+
+      this.container.appendChild(this.trigger);
+      this.container.appendChild(this.menu);
+
+      this.select.parentNode.insertBefore(this.container, this.select);
+      this.select.style.display = 'none';
+
+      this.sync();
+      this.bindEvents();
+
+      this.observer = new MutationObserver(() => this.sync());
+      this.observer.observe(this.select, { childList: true, subtree: true, attributes: true, attributeFilter: ['selected', 'value', 'disabled'] });
+    }
+
+    sync() {
+      const selectedOpt = this.select.options[this.select.selectedIndex] || this.select.options[0];
+      this.label.textContent = selectedOpt ? selectedOpt.text : 'Select...';
+      this.renderItems();
+    }
+
+    renderItems() {
+      this.menu.innerHTML = '';
+      const opts = Array.from(this.select.options);
+
+      if (opts.length > 6) {
+        const searchBox = document.createElement('div');
+        searchBox.className = 'apple-dropdown-search-box';
+        const searchInput = document.createElement('input');
+        searchInput.type = 'search';
+        searchInput.className = 'apple-dropdown-search-input';
+        searchInput.placeholder = 'Search options...';
+        searchInput.value = this.filterTerm;
+
+        searchInput.addEventListener('input', (e) => {
+          this.filterTerm = e.target.value.toLowerCase().trim();
+          this.filterItems();
+        });
+
+        searchInput.addEventListener('keydown', (e) => {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            this.highlightNext();
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            this.highlightPrev();
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            this.selectHighlighted();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            this.close();
+          }
+        });
+
+        searchBox.appendChild(searchInput);
+        this.menu.appendChild(searchBox);
+        this.searchInput = searchInput;
+      } else {
+        this.searchInput = null;
+      }
+
+      this.itemsList = document.createElement('div');
+      this.itemsList.className = 'apple-dropdown-list';
+
+      opts.forEach((opt, idx) => {
+        const item = document.createElement('div');
+        item.className = 'apple-dropdown-item';
+        item.dataset.value = opt.value;
+        item.dataset.index = idx;
+        item.textContent = opt.text;
+
+        if (opt.selected) item.classList.add('selected');
+        if (opt.disabled) {
+          item.classList.add('disabled');
+          item.style.opacity = '0.4';
+          item.style.pointerEvents = 'none';
+        }
+
+        item.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.selectOption(opt.value);
+        });
+
+        this.itemsList.appendChild(item);
+      });
+
+      this.menu.appendChild(this.itemsList);
+      this.filterItems();
+    }
+
+    filterItems() {
+      if (!this.itemsList) return;
+      const items = Array.from(this.itemsList.querySelectorAll('.apple-dropdown-item'));
+      let visibleCount = 0;
+
+      items.forEach(item => {
+        const matches = !this.filterTerm || item.textContent.toLowerCase().includes(this.filterTerm);
+        item.style.display = matches ? 'flex' : 'none';
+        if (matches) visibleCount++;
+      });
+
+      let emptyMsg = this.menu.querySelector('.apple-dropdown-empty');
+      if (visibleCount === 0) {
+        if (!emptyMsg) {
+          emptyMsg = document.createElement('div');
+          emptyMsg.className = 'apple-dropdown-empty';
+          emptyMsg.textContent = 'No matching options';
+          this.itemsList.appendChild(emptyMsg);
+        }
+      } else if (emptyMsg) {
+        emptyMsg.remove();
+      }
+    }
+
+    bindEvents() {
+      this.trigger.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.toggle();
+      });
+
+      this.trigger.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          this.open();
+        } else if (e.key === 'Escape') {
+          this.close();
+        }
+      });
+
+      document.addEventListener('click', (e) => {
+        if (!this.container.contains(e.target)) {
+          this.close();
+        }
+      });
+    }
+
+    toggle() {
+      if (this.isOpen) this.close();
+      else this.open();
+    }
+
+    open() {
+      document.querySelectorAll('.apple-dropdown-container.open').forEach(c => {
+        if (c !== this.container) c.classList.remove('open');
+      });
+
+      this.isOpen = true;
+      this.container.classList.add('open');
+      this.trigger.setAttribute('aria-expanded', 'true');
+
+      const rect = this.container.getBoundingClientRect();
+      const menuWidth = Math.max(rect.width, 220);
+      if (rect.left + menuWidth > window.innerWidth - 16) {
+        this.container.classList.add('align-right');
+      } else {
+        this.container.classList.remove('align-right');
+      }
+
+      if (this.searchInput) {
+        setTimeout(() => this.searchInput.focus(), 50);
+      }
+    }
+
+    close() {
+      if (!this.isOpen) return;
+      this.isOpen = false;
+      this.container.classList.remove('open');
+      this.trigger.setAttribute('aria-expanded', 'false');
+      this.filterTerm = '';
+      if (this.searchInput) {
+        this.searchInput.value = '';
+        this.filterItems();
+      }
+    }
+
+    selectOption(val) {
+      if (this.select.value !== val) {
+        this.select.value = val;
+        this.select.dispatchEvent(new Event('change', { bubbles: true }));
+        this.select.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      this.sync();
+      this.close();
+      this.trigger.focus();
+    }
+
+    highlightNext() {
+      const visible = Array.from(this.itemsList.querySelectorAll('.apple-dropdown-item')).filter(it => it.style.display !== 'none');
+      if (!visible.length) return;
+      this.highlightedIndex = (this.highlightedIndex + 1) % visible.length;
+      visible.forEach((it, i) => it.classList.toggle('highlighted', i === this.highlightedIndex));
+      visible[this.highlightedIndex].scrollIntoView({ block: 'nearest' });
+    }
+
+    highlightPrev() {
+      const visible = Array.from(this.itemsList.querySelectorAll('.apple-dropdown-item')).filter(it => it.style.display !== 'none');
+      if (!visible.length) return;
+      this.highlightedIndex = (this.highlightedIndex - 1 + visible.length) % visible.length;
+      visible.forEach((it, i) => it.classList.toggle('highlighted', i === this.highlightedIndex));
+      visible[this.highlightedIndex].scrollIntoView({ block: 'nearest' });
+    }
+
+    selectHighlighted() {
+      const visible = Array.from(this.itemsList.querySelectorAll('.apple-dropdown-item')).filter(it => it.style.display !== 'none');
+      if (visible[this.highlightedIndex]) {
+        this.selectOption(visible[this.highlightedIndex].dataset.value);
+      }
+    }
+  }
+
+  function initApple(selectEl, opts) {
+    if (!selectEl) return null;
+    return new AppleDropdownInstance(selectEl, opts);
+  }
+
+  function initAllApple(rootEl = document) {
+    const selects = rootEl.querySelectorAll('select:not([data-apple-enhanced="true"]):not([data-bim-enhanced="true"])');
+    const instancesList = [];
+    selects.forEach(s => {
+      if (!s.closest('.native-select-only')) {
+        instancesList.push(initApple(s));
+      }
+    });
+    return instancesList;
+  }
+
+  global.AppleDropdown = {
+    init: initApple,
+    initAll: initAllApple,
+    closeAll: closeAllDropdowns
+  };
+
+  // Auto-init on DOMContentLoaded for unenhanced dropdowns
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', () => initAllApple());
+    } else {
+      setTimeout(() => initAllApple(), 0);
+    }
+  }
+
 })(window);

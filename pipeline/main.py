@@ -213,9 +213,9 @@ def main() -> int:
             )
             total_website = len(website_records)
 
-        # 2. Telegram Ingestion
-        if args.mode in ("all", "weekly", "telegram"):
-            logger.info("--- Running Telegram MTProto Ingestion ---")
+        # 2. Telegram Ingestion (Reserved for explicit single-shot runs; continuous ingestion is owned 24/7 by Linux VM worker)
+        if args.mode in ("telegram",):
+            logger.info("--- Running Standalone Telegram MTProto Ingestion ---")
             known_articles = website_records if "website_records" in locals() else None
             telegram_records = ingest_telegram(
                 save=save,

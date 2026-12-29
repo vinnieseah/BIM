@@ -179,7 +179,7 @@ def test_package_clustering_strict_72h_constraint():
         {
             "record_id": "p_early",
             "publisher": "Mothership",
-            "title": "Mega Sale Event across Singapore malls",
+            "title": "Mega Carnival Bonanza across Singapore malls",
             "published_at": "2026-10-01T10:00:00Z",
             "sponsors_raw": ["CapitaLand"],
             "content_url": "https://mothership.sg/megasale-1",
@@ -187,7 +187,7 @@ def test_package_clustering_strict_72h_constraint():
         {
             "record_id": "p_within_72h",
             "publisher": "Mothership",
-            "title": "Mega Sale Event second announcement",
+            "title": "Mega Carnival Bonanza second announcement",
             "published_at": "2026-10-03T10:00:00Z", # 48 hours later (<= 72h)
             "sponsors_raw": ["CapitaLand"],
             "content_url": "https://mothership.sg/megasale-2",
@@ -195,7 +195,7 @@ def test_package_clustering_strict_72h_constraint():
         {
             "record_id": "p_after_72h",
             "publisher": "Mothership",
-            "title": "Mega Sale Event late wrapup",
+            "title": "Mega Carnival Bonanza late wrapup",
             "published_at": "2026-10-06T12:00:00Z", # 122 hours later (> 72h from p_early, 74h from p_within)
             "sponsors_raw": ["CapitaLand"],
             "content_url": "https://mothership.sg/megasale-3",

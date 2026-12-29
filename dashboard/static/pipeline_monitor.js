@@ -35,18 +35,6 @@
     }
   }
 
-  let linkedContentState = {
-    origin: "all",
-    signal: "all",
-    page: 1,
-    limit: 6,
-    loading: false,
-    loadedOnce: false,
-    error: null,
-    data: null,
-    expandedIds: {},
-  };
-
   function fmtCount(val) {
     return val === null || val === undefined ? "—" : String(val);
   }
@@ -275,16 +263,16 @@
     const labelEl = byId("ov-health-label");
     const lineEl = byId("ov-latest-line");
 
-    const h = ov.overall_health || "Unknown";
+    const h = (ov.overall_health || "Unknown").toUpperCase();
     let displayHealth = "Unknown";
     let cls = "";
-    if (h === "Healthy") {
+    if (h === "HEALTHY" || h === "PASS") {
       displayHealth = "Healthy";
       cls = "is-pass";
-    } else if (h === "Degraded") {
+    } else if (h === "DEGRADED" || h === "WARN" || h === "WARNING") {
       displayHealth = "Needs Attention";
       cls = "is-warn";
-    } else if (h === "Critical") {
+    } else if (h === "CRITICAL" || h === "FAIL" || h === "FAILED") {
       displayHealth = "Failed";
       cls = "is-fail";
     }
@@ -532,12 +520,6 @@
       kvSecondary.push(["Apify Spend", C.formatUsd(s.usage_usd, 4)]);
     }
 
-    const hugHost = byId("pm-sidebar-huginn");
-    if (hugHost) {
-      hugHost.innerHTML = "";
-      hugHost.style.display = "none";
-    }
-
     const bodyEl = byId("insp-body");
     if (bodyEl) {
       const secDisc = kvSecondary.length
@@ -605,26 +587,48 @@
         ["Pipeline Target", "branded_content.sponsors"],
       ];
     } else if (stage.stage_id === "telegram_discovery") {
-      displayTitle = stage.label || "Hourly Telegram Discovery (MTProto)";
-      summaryText = stage.summary || "Authenticated MTProto session collecting all raw messages.";
+      displayTitle = stage.label || "Continuous Telegram Discovery (MTProto 24/7)";
+      summaryText = stage.summary || "Authenticated MTProto session collecting all raw messages in real time.";
       kvPrimary = [
         ["Collected Messages", fmtCount(m.total_posts || 0)],
         ["Monitored Channels", m.channels ?? 9],
       ];
       kvSecondary = [
-        ["Protocol", "MTProto (Pyrogram Session)"],
-        ["Cadence", "Hourly with backfill overlap"],
+        ["Protocol", "MTProto (Telethon Session)"],
+        ["Cadence", "Continuous 24/7 real-time event listener"],
       ];
     } else if (stage.stage_id === "telegram_metrics") {
-      displayTitle = stage.label || "Telegram Checkpoint Tracking (every 10 minutes)";
+      displayTitle = stage.label || "Telegram Checkpoint Tracking (1h, 3h, 8h, 24h, 48h)";
       summaryText = stage.summary || "Capturing engagement metrics at 1h, 3h, 8h, 24h, 48h.";
       kvPrimary = [
         ["Metric Checkpoints", fmtCount(m.total_checkpoints || 0)],
         ["Target Checkpoints", "1h, 3h, 8h, 24h, 48h"],
       ];
       kvSecondary = [
-        ["Polling Cadence", "Every 10 minutes"],
-        ["Tolerance Window", "Max 15-minute grace period"],
+        ["Tracking Cadence", "Publication-relative priority queue"],
+        ["Checkpoints", "Scheduled wakeups at +1h, +3h, +8h, +24h, +48h"],
+      ];
+    } else if (stage.stage_id === "social_ingestion") {
+      displayTitle = stage.label || "Social Media Ingestion (FB, IG, TikTok)";
+      summaryText = stage.summary || "Capturing canonical posts from Facebook, Instagram, and TikTok.";
+      kvPrimary = [
+        ["Canonical Posts", fmtCount(m.total_posts || 0)],
+        ["Sponsored Placements", fmtCount(m.sponsored_posts || 0)],
+      ];
+      kvSecondary = [
+        ["Platforms", "Facebook, Instagram, TikTok"],
+        ["Target Table", "raw_ingestion.social_posts"],
+      ];
+    } else if (stage.stage_id === "social_metrics") {
+      displayTitle = stage.label || "Social 15-Day Checkpoint Tracking";
+      summaryText = stage.summary || "Capturing engagement metrics across 6 lifecycle checkpoints.";
+      kvPrimary = [
+        ["Total Observations", fmtCount(m.total_checkpoints || 0)],
+        ["Captured Observations", fmtCount(m.captured || 0)],
+      ];
+      kvSecondary = [
+        ["Checkpoints", "Baseline, Day 3, Day 5, Day 8, Day 11, Day 15"],
+        ["Target Table", "raw_ingestion.social_metrics"],
       ];
     } else if (stage.stage_id === "bigquery_updates") {
       displayTitle = stage.label || "BigQuery Updates";
@@ -696,67 +700,6 @@
         <button type="button" class="pm-btn pm-btn-xs" id="insp-toggle-dag-sources">${sourceGroupExpanded ? "Collapse Group" : "Expand 11 Nodes"}</button>
         <button type="button" class="pm-btn pm-btn-xs" id="insp-expand-sources-btn">${showSourcesDrawer ? "Hide Table" : "Source Table"}</button>
       `;
-    } else if (stage.stage_id === "huginn_discovery") {
-      displayTitle = "Huginn Discovery";
-      const runHd = (run && run.huginn_discovery) || {};
-      const hd = runHd.has_telemetry ? runHd : ((monitorData && monitorData.huginn_discovery) || {});
-      const hasTel = Boolean(hd.has_telemetry && (runHd.has_telemetry || (run && run.execution_type === "huginn_backfill_recovery")));
-      const hdStatus = String(stage.status || hd.status || "").toUpperCase();
-      const hasGlobalRecovery = Boolean(ov.latest_huginn_recovery_run && ov.latest_huginn_recovery_run.pipeline_run_id);
-      if (hdStatus === "SKIPPED") {
-        const isPreHuginn = !runHd.skip_reason && (run && (run.execution_type === "scheduled" || run.execution_type === "manual_backfill"));
-        summaryText = runHd.skip_reason || (isPreHuginn
-          ? "Huginn was not enabled for this collection."
-          : "Huginn weekly discovery did not run for this execution.");
-        if (isPreHuginn && hasGlobalRecovery && run && run.pipeline_run_id !== ov.latest_huginn_recovery_run.pipeline_run_id) {
-          quickButtons = `<button type="button" class="pm-btn pm-btn-xs" id="insp-jump-huginn-recovery">View Recovery</button>`;
-        }
-      } else if (hasTel) {
-        const addedArt = hd.added ?? hd.confirmed_sponsored ?? 0;
-        const socViaArt = hd.social_posts_added ?? hd.social_discovered_confirmed ?? 0;
-        const socAttr = hd.social_attributed_records ?? 0;
-        summaryText = `Scanned ${fmtCount(hd.huginn_rows_scanned)} Huginn articles; recovered ${fmtCount(addedArt)} unique sponsored articles missing from Apify.`;
-        kvPrimary = [
-          ["Articles Scanned", fmtCount(hd.huginn_rows_scanned)],
-          ["Articles Added to BIM", `+${fmtCount(addedArt)}`],
-          ["Articles via Social", fmtCount(socViaArt)],
-          ["Sponsor Attributions", fmtCount(socAttr)],
-        ];
-        if (hd.attributable_bq_usd !== null && hd.attributable_bq_usd !== undefined) {
-          kvPrimary.push(["BQ Scan Cost (Est.)", C.formatUsd(hd.attributable_bq_usd, 4)]);
-        }
-        if (hd.confirmed_sponsored !== null && hd.confirmed_sponsored !== undefined) {
-          kvSecondary.push(["Confirmed Before Dedupe", fmtCount(hd.confirmed_sponsored)]);
-        }
-        if (hd.method_a_candidates !== undefined || hd.method_b_clusters_scanned !== undefined) {
-          kvSecondary.push(["Method A (Missed Articles)", `${fmtCount(hd.method_a_confirmed || 0)} confirmed (${fmtCount(hd.method_a_candidates || 0)} candidates)`]);
-          kvSecondary.push(["Method B (Cluster Scans)", `${fmtCount(hd.method_b_clusters_scanned || 0)} clusters · ${fmtCount(hd.method_b_related_links_created || 0)} links`]);
-          if (hd.method_b_total_posts_discovered !== undefined) {
-            kvSecondary.push(["Method B (Companion Posts)", `${fmtCount(hd.method_b_total_posts_discovered)} discovered (${fmtCount(hd.method_b_article_to_social || 0)} art→soc, ${fmtCount(hd.method_b_social_to_article || 0)} soc→art)`]);
-          }
-          if (hd.method_b_by_platform && typeof hd.method_b_by_platform === "object") {
-            const pb = Object.entries(hd.method_b_by_platform).map(([p, c]) => `${p}: ${c}`).join(", ");
-            if (pb) kvSecondary.push(["Discovered Platforms", pb]);
-          }
-        }
-        if (hd.confirmed_vs_merged && hd.confirmed_vs_merged.excluded_on_merge > 0) {
-          kvSecondary.push(["Deduped on Merge", `${hd.confirmed_vs_merged.excluded_on_merge} already in BIM`]);
-        }
-        if (hd.social_posts_scanned !== null && hd.social_posts_scanned !== undefined) {
-          kvSecondary.push(["Social Posts Scanned", fmtCount(hd.social_posts_scanned)]);
-        }
-        if (hd.social_links_matched !== null && hd.social_links_matched !== undefined) {
-          kvSecondary.push(["URL Links Matched", fmtCount(hd.social_links_matched)]);
-        }
-        if (hd.social_sponsored_links !== null && hd.social_sponsored_links !== undefined) {
-          kvSecondary.push(["Explicit Sponsored Posts", fmtCount(hd.social_sponsored_links)]);
-        }
-        if (hd.lookback_start_utc || hd.lookback_end_utc) {
-          kvSecondary.push(["Scan Window", `${C.formatCompactSgt(hd.lookback_start_sgt || hd.lookback_start_utc)} → ${C.formatCompactSgt(hd.lookback_end_sgt || hd.lookback_end_utc)}`]);
-        }
-      } else {
-        summaryText = "Huginn weekly discovery is enabled for scheduled weekly runs and awaiting execution telemetry.";
-      }
     } else if (stage.stage_id === "bigquery_ingestion") {
       kvPrimary = [
         ["New Records", m.new_records !== null && m.new_records !== undefined ? `+${m.new_records}` : "—"],
@@ -867,16 +810,6 @@
       </div>
     `;
 
-    const jumpRecBtn = byId("insp-jump-huginn-recovery");
-    if (jumpRecBtn && ov.latest_huginn_recovery_run && ov.latest_huginn_recovery_run.pipeline_run_id) {
-      jumpRecBtn.addEventListener("click", () => {
-        selectedRunId = ov.latest_huginn_recovery_run.pipeline_run_id;
-        const sel = byId("pm-run-select");
-        if (sel) sel.value = selectedRunId;
-        renderCompactStatusHeader();
-        renderGraphTab();
-      });
-    }
     const expandTableBtn = byId("insp-expand-sources-btn");
     if (expandTableBtn) {
       expandTableBtn.addEventListener("click", () => {
@@ -948,7 +881,7 @@
     const validStageIds = new Set(stages.map((s) => s.stage_id));
     if (isLatest) validStageIds.add("review_queue_live");
     if (!selectedNode.id || (selectedNode.kind === "stage" && !validStageIds.has(selectedNode.id))) {
-      const fallbackId = ov.default_focus_stage_id || (isStandaloneClf ? "classifier" : "source_scrapers");
+      const fallbackId = ov.default_focus_stage_id || (isStandaloneClf ? "classifier" : (validStageIds.has("website_ingestion") ? "website_ingestion" : "source_scrapers"));
       selectedNode = {
         kind: "stage",
         id: resolveGraphStageId(fallbackId, run, stages),
@@ -1001,278 +934,6 @@
     } else {
       renderStageInspector(run, stages);
     }
-    const hugHost = byId("pm-sidebar-huginn");
-    if (selectedNode.kind === "stage" && selectedNode.id === "huginn_discovery") {
-      renderSidebarHuginnSection(run, stages);
-    } else if (hugHost) {
-      hugHost.innerHTML = "";
-      hugHost.style.display = "none";
-    }
-  }
-
-  async function fetchLinkedContent(force = false) {
-    linkedContentState.data = { available: false, error: "Huginn discovery integration retired in BIM V3.0.", items: [], total: 0 };
-    linkedContentState.loadedOnce = true;
-    linkedContentState.loading = false;
-    renderLinkedContentBrowser();
-  }
-
-  function renderLinkedContentBrowser() {
-    const host = byId("pm-linked-browser-host");
-    if (!host) return;
-    const data = linkedContentState.data;
-    const items = (data && data.items) || [];
-    const totalFiltered = Number((data && data.total) || 0);
-    const curPage = Number((data && data.page) || linkedContentState.page || 1);
-    const totalPages = Number((data && data.total_pages) || 1);
-
-    const activeFilter = linkedContentState.origin === "huginn"
-      ? "huginn"
-      : linkedContentState.signal;
-
-    const filters = [
-      { id: "all", label: "All Links" },
-      { id: "sponsored", label: "Sponsored" },
-      { id: "organic", label: "Organic" },
-      { id: "huginn", label: "Huginn Recovered" },
-    ];
-
-    let listHtml = "";
-    if (linkedContentState.loading && !data) {
-      listHtml = `<div class="pm-empty-state" style="padding:10px 0;">Querying Huginn URL connector matches...</div>`;
-    } else if (linkedContentState.error) {
-      listHtml = `<div class="pm-diag-note is-warn">${esc(linkedContentState.error)}</div>`;
-    } else if (data && data.available === false) {
-      listHtml = `<div class="pm-diag-note is-warn">${esc(data.error || "Huginn URL connector tables are unavailable.")}</div>`;
-    } else if (!items.length) {
-      listHtml = `<div class="pm-empty-state" style="padding:10px 0;">No linked records match this filter.</div>`;
-    } else {
-      listHtml = items
-        .map((rec) => {
-          const rid = rec.record_id || "";
-          const isOpen = Boolean(linkedContentState.expandedIds[rid]);
-          const posts = rec.linked_posts || [];
-          const hasSp = Number(rec.sponsored_post_count || 0) > 0 || posts.some((p) => p.is_explicit_sponsored);
-          const sponsor = Array.isArray(rec.sponsors_raw) && rec.sponsors_raw.length
-            ? rec.sponsors_raw.join(", ")
-            : "Unspecified";
-          const isHug = String(rec.origin || "").toLowerCase().includes("huginn");
-          const sigBadge = hasSp
-            ? `<span class="pm-linked-sig is-sponsored">Sponsored Social</span>`
-            : `<span class="pm-linked-sig is-organic">Organic Share</span>`;
-          const detailHtml = isOpen
-            ? posts
-                .map(
-                  (p) => `
-                <div class="pm-linked-post">
-                  <div class="pm-linked-post-meta">
-                    <span><strong>${esc(p.social_platform || "Social")}</strong> · ${esc(p.post_time_sgt || "—")}</span>
-                    <span class="pm-linked-sig ${p.is_explicit_sponsored ? "is-sponsored" : "is-organic"}">${esc(p.sponsorship_signal || (p.is_explicit_sponsored ? "Sponsored Disclosure" : "Organic / Editorial"))}</span>
-                  </div>
-                  <div class="pm-linked-snippet">${esc(p.caption_snippet || "No caption excerpt")}</div>
-                  <div style="display:flex;justify-content:space-between;gap:8px;font-size:10.5px;margin-top:2px;">
-                    ${p.post_url ? `<a href="${esc(p.post_url)}" target="_blank" rel="noopener noreferrer" class="pm-linked-title" style="margin:0;">Open Social Post →</a>` : "<span>Post URL unavailable</span>"}
-                    ${rec.content_url ? `<a href="${esc(rec.content_url)}" target="_blank" rel="noopener noreferrer" class="pm-linked-title" style="margin:0;">Article →</a>` : ""}
-                  </div>
-                </div>
-              `
-                )
-                .join("")
-            : "";
-          return `
-            <div class="pm-linked-card">
-              <div class="pm-linked-card-top">
-                <span class="pm-linked-pub">${esc(rec.publisher || "")} · ${esc(rec.published_date || "—")}</span>
-                ${sigBadge}
-              </div>
-              <a href="${esc(rec.content_url || "#")}" target="_blank" rel="noopener noreferrer" class="pm-linked-title">${esc(sponsor)} — ${esc(rec.title || "Untitled")}</a>
-              <div class="pm-linked-post-meta">
-                <span>${esc(rec.linked_post_count ?? posts.length)} linked social post${(rec.linked_post_count ?? posts.length) === 1 ? "" : "s"}</span>
-                <button type="button" class="pm-sb-pill" data-linked-id="${esc(rid)}">${isOpen ? "Hide" : "Inspect"}</button>
-              </div>
-              ${detailHtml}
-            </div>
-          `;
-        })
-        .join("");
-    }
-
-    const canPrev = curPage > 1;
-    const canNext = curPage < totalPages;
-    const startIdx = totalFiltered > 0 ? (curPage - 1) * linkedContentState.limit + 1 : 0;
-    const endIdx = Math.min((curPage - 1) * linkedContentState.limit + items.length, totalFiltered);
-
-    host.innerHTML = `
-      <div class="pm-sb-linked-controls" style="margin:6px 0;">
-        ${filters
-          .map(
-            (f) =>
-              `<button type="button" class="pm-sb-pill ${activeFilter === f.id ? "active" : ""}" data-linked-filter="${esc(f.id)}">${esc(f.label)}</button>`
-          )
-          .join("")}
-      </div>
-      <div id="pm-linked-list-host" class="pm-sb-linked-list">${listHtml}</div>
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;font-size:11px;color:#667085;">
-        <span>${totalFiltered > 0 ? `${startIdx}-${endIdx} of ${totalFiltered}` : "0 links"}</span>
-        <div style="display:flex;gap:4px;">
-          <button type="button" class="pm-btn pm-btn-xs" id="pm-linked-prev" ${canPrev ? "" : "disabled"}>Prev</button>
-          <button type="button" class="pm-btn pm-btn-xs" id="pm-linked-next" ${canNext ? "" : "disabled"}>Next</button>
-        </div>
-      </div>
-    `;
-
-    host.querySelectorAll("[data-linked-filter]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const nf = btn.getAttribute("data-linked-filter") || "all";
-        if (nf === activeFilter) return;
-        if (nf === "huginn") {
-          linkedContentState.origin = "huginn";
-          linkedContentState.signal = "all";
-        } else {
-          linkedContentState.origin = "all";
-          linkedContentState.signal = nf;
-        }
-        linkedContentState.page = 1;
-        fetchLinkedContent(true);
-      });
-    });
-    host.querySelectorAll("[data-linked-id]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const rid = btn.getAttribute("data-linked-id");
-        if (!rid) return;
-        linkedContentState.expandedIds[rid] = !linkedContentState.expandedIds[rid];
-        renderLinkedContentBrowser();
-      });
-    });
-    const prevBtn = byId("pm-linked-prev");
-    const nextBtn = byId("pm-linked-next");
-    if (prevBtn) {
-      prevBtn.addEventListener("click", () => {
-        linkedContentState.page = Math.max(1, curPage - 1);
-        fetchLinkedContent(true);
-      });
-    }
-    if (nextBtn) {
-      nextBtn.addEventListener("click", () => {
-        linkedContentState.page = Math.min(totalPages, curPage + 1);
-        fetchLinkedContent(true);
-      });
-    }
-  }
-
-  function renderSidebarHuginnSection(run, stages) {
-    const host = byId("pm-sidebar-huginn");
-    if (!host) return;
-    const ovHd = (monitorData && monitorData.huginn_discovery) || {};
-    const runHd = (run && run.huginn_discovery) || {};
-    const hd = runHd.has_telemetry ? runHd : ovHd;
-    const huginnStage = (stages || []).find((s) => s.stage_id === "huginn_discovery");
-    const stageSt = String((huginnStage && huginnStage.status) || hd.status || "PENDING").toUpperCase();
-
-    if (stageSt === "SKIPPED") {
-      host.innerHTML = "";
-      host.style.display = "none";
-      return;
-    }
-
-    const displayHd = runHd.has_telemetry ? runHd : ovHd;
-    const missed = displayHd.missed_content_rate || ovHd.missed_content_rate || {};
-    const byPubMissed = Array.isArray(missed.by_publisher) ? missed.by_publisher : [];
-    const excludedPubs = Array.isArray(missed.excluded_no_huginn_coverage) ? missed.excluded_no_huginn_coverage : [];
-    const hasComparableMissed = Boolean(missed && missed.available && typeof missed.missed_rate_pct === "number");
-
-    host.style.display = "block";
-    host.innerHTML = `
-      ${(hasComparableMissed && (byPubMissed.length || excludedPubs.length)) ? `
-        <details class="pm-sb-details">
-          <summary>
-            <span>Observed Missed-Content Breakdown (${missed.missed_rate_pct.toFixed(2)}%)</span>
-            <i data-lucide="chevron-down" class="pm-sb-details-chevron" style="width:14px;height:14px;"></i>
-          </summary>
-          ${byPubMissed.length ? `
-            <table class="pm-missed-table">
-              <thead>
-                <tr>
-                  <th>Publisher</th>
-                  <th>Articles Recovered</th>
-                  <th>Missed Rate</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${byPubMissed
-                  .map((row) => {
-                    const cov = (row.coverage_start_sgt || "") + (row.coverage_end_sgt ? ` to ${row.coverage_end_sgt}` : "");
-                    const covTip = cov ? `Comparable Huginn coverage: ${cov}` : "Comparable Huginn coverage";
-                    const recText = row.comparable_total_articles
-                      ? `${row.comparable_huginn_only_articles ?? 0} / ${row.comparable_total_articles}`
-                      : "—";
-                    return `
-                      <tr title="${esc(covTip)}">
-                        <td><strong>${esc(row.publisher)}</strong></td>
-                        <td>${esc(recText)}</td>
-                        <td>${typeof row.missed_rate_pct === "number" ? `${row.missed_rate_pct.toFixed(2)}%` : "N/A"}</td>
-                      </tr>
-                    `;
-                  })
-                  .join("")}
-              </tbody>
-            </table>
-          ` : ""}
-          ${excludedPubs.length ? `
-            <div style="font-size:10.5px;color:#667085;margin-top:6px;">
-              Excluded (no Huginn feed): ${esc(excludedPubs.join(", "))}
-            </div>
-          ` : ""}
-        </details>
-      ` : ""}
-
-      ${(displayHd.method_a_candidates !== undefined || displayHd.method_b_clusters_scanned !== undefined) ? `
-        <details class="pm-sb-details">
-          <summary>
-            <span>Bidirectional Discovery Telemetry</span>
-            <i data-lucide="chevron-down" class="pm-sb-details-chevron" style="width:14px;height:14px;"></i>
-          </summary>
-          <div style="font-size:12px; padding: 8px 0; color:#344054;">
-            <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
-              <span>Method A (Missed Articles):</span>
-              <strong>${fmtCount(displayHd.method_a_confirmed || 0)} confirmed</strong>
-            </div>
-            <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
-              <span>Method B (Cross-Platform Posts):</span>
-              <strong>${fmtCount(displayHd.method_b_total_posts_discovered || 0)} discovered</strong>
-            </div>
-            <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
-              <span>Method B (Reciprocal Links):</span>
-              <strong>${fmtCount(displayHd.method_b_related_links_created || 0)} links</strong>
-            </div>
-            ${displayHd.method_b_by_platform && Object.keys(displayHd.method_b_by_platform).length ? `
-              <div style="margin-top:6px; font-size:11px; color:#667085; border-top:1px solid #EAECF0; padding-top:4px;">
-                Platforms: ${Object.entries(displayHd.method_b_by_platform).map(([p, c]) => `<strong>${p}</strong> (${c})`).join(', ')}
-              </div>
-            ` : ''}
-          </div>
-        </details>
-      ` : ""}
-
-      <details class="pm-sb-details" id="pm-sb-linked-details">
-        <summary>
-          <span>Linked Content</span>
-          <i data-lucide="chevron-down" class="pm-sb-details-chevron" style="width:14px;height:14px;"></i>
-        </summary>
-        <div id="pm-linked-browser-host"></div>
-      </details>
-    `;
-
-    const linkedDetailsEl = byId("pm-sb-linked-details");
-    if (linkedDetailsEl) {
-      linkedDetailsEl.addEventListener("toggle", () => {
-        if (linkedDetailsEl.open && !linkedContentState.loadedOnce && !linkedContentState.loading) {
-          fetchLinkedContent(false);
-        }
-      });
-    }
-    renderLinkedContentBrowser();
-    C.refreshIcons();
   }
 
   function getFilteredGridConfig() {
@@ -1280,23 +941,17 @@
     const allDefs = monitorData.stage_defs || [];
     if (gridWorkflowFilter === "ingestion") {
       const filt = runs.filter((r) => r.execution_type !== "manual_classifier");
-      // Remove classifier & review_routing rows if ingestion runs didn't execute classifier tasks
-      const hasEmbeddedClf = filt.some((r) => r.classifier && r.classifier.available);
-      const allowed = hasEmbeddedClf
-        ? new Set(["trigger", "apify_preflight", "source_scrapers", "huginn_discovery", "bigquery_ingestion", "classifier", "review_routing"])
-        : new Set(["trigger", "apify_preflight", "source_scrapers", "huginn_discovery", "bigquery_ingestion"]);
-      const defs = allDefs.filter((s) => allowed.has(s.id));
-      return { title: "Weekly & Recovery Ingestion Executions", runs: filt, stageDefs: defs };
+      return { title: "Production Pipeline Executions", runs: filt, stageDefs: allDefs };
     }
     if (gridWorkflowFilter === "classifier") {
       const filt = runs.filter((r) => r.execution_type === "manual_classifier");
-      const clfStageIds = new Set(["trigger", "classifier", "review_routing"]);
+      const clfStageIds = new Set(["classifier", "bigquery_updates", "review_routing"]);
       const defs = allDefs.filter((s) => clfStageIds.has(s.id));
-      return { title: "Standalone Classifier Executions", runs: filt, stageDefs: defs };
+      return { title: "Standalone Classifier Executions", runs: filt, stageDefs: defs.length ? defs : allDefs };
     }
     const defs = allDefs.filter((s) => s.id !== "dashboard_availability");
     const primaryRuns = runs.filter((r) => r.execution_type !== "manual_classifier");
-    return { title: "Pipeline & Recovery Executions", runs: primaryRuns, stageDefs: defs };
+    return { title: "Pipeline & Recovery Executions", runs: primaryRuns, stageDefs: defs.length ? defs : allDefs };
   }
 
   function renderGridInspector(run, stageId) {
@@ -1399,9 +1054,9 @@
         ["Credentials", m.preflight_ok === true ? "Verified" : (m.preflight_ok === false ? "Failed" : "Unrecorded")],
       ];
       if (m.error) taskErrHtml = `<div class="pm-diag-note is-fail">${esc(m.error)}</div>`;
-    } else if (stageId === "source_scrapers") {
+    } else if (stageId === "website_ingestion" || stageId === "source_scrapers") {
       taskKvs = [
-        ["Succeeded Sources", `${m.succeeded_sources ?? 0} / 11`],
+        ["Active Apify Tasks", `${m.tasks ?? m.succeeded_sources ?? 9} / 9`],
         ["Eligible Collected", m.total_eligible ?? 0],
       ];
       if (m.failed_sources_count) taskKvs.push(["Failed Sources", m.failed_sources_count]);
@@ -1409,27 +1064,36 @@
       if (Array.isArray(m.failed_sources) && m.failed_sources.length) {
         taskErrHtml = `<div class="pm-diag-note is-fail">Failed: ${esc(m.failed_sources.join(", "))}</div>`;
       }
-    } else if (stageId === "huginn_discovery") {
-      const hd = (run && run.huginn_discovery) || {};
-      if (String(stage && stage.status).toUpperCase() === "SKIPPED" || !hd.has_telemetry) {
-        taskKvs = [];
-      } else {
-        taskKvs = [
-          ["Articles Scanned", fmtCount(hd.huginn_rows_scanned)],
-          ["Articles Recovered", `+${fmtCount(hd.added ?? hd.confirmed_sponsored ?? 0)}`],
-          ["Sponsored Posts", `+${fmtCount(hd.social_discovered_confirmed ?? 0)}`],
-          ["Attributions", fmtCount(hd.social_attributed_records ?? 0)],
-        ];
-        if (hd.attributable_bq_usd !== null && hd.attributable_bq_usd !== undefined) {
-          taskSecKvs.push(["Processing Cost (BQ Est.)", C.formatUsd(hd.attributable_bq_usd, 4)]);
-        }
-      }
-    } else if (stageId === "bigquery_ingestion") {
+    } else if (stageId === "telegram_discovery") {
       taskKvs = [
-        ["New Records", m.new_records !== null && m.new_records !== undefined ? `+${m.new_records}` : "—"],
-        ["Updated Records", m.updated_records ?? "—"],
-        ["Eligible Input", m.total_eligible ?? "—"],
+        ["Collected Messages", fmtCount(m.total_posts || 0)],
+        ["Monitored Channels", m.channels ?? 9],
       ];
+      taskSecKvs.push(["Protocol", "MTProto (Telethon Session)"]);
+    } else if (stageId === "telegram_metrics") {
+      taskKvs = [
+        ["Metric Checkpoints", fmtCount(m.total_checkpoints || 0)],
+        ["Target Checkpoints", "1h, 3h, 8h, 24h, 48h"],
+      ];
+      taskSecKvs.push(["Cadence", "Publication-relative (1h-48h)"]);
+    } else if (stageId === "social_ingestion") {
+      taskKvs = [
+        ["Canonical Posts", fmtCount(m.total_posts || 0)],
+        ["Sponsored Placements", fmtCount(m.sponsored_posts || 0)],
+      ];
+      taskSecKvs.push(["Platforms", "Facebook, Instagram, TikTok"]);
+    } else if (stageId === "social_metrics") {
+      taskKvs = [
+        ["Total Checkpoints", fmtCount(m.total_checkpoints || 0)],
+        ["Captured Observations", fmtCount(m.captured || 0)],
+      ];
+      taskSecKvs.push(["Cadence", "Baseline, Day 3-15"]);
+    } else if (stageId === "bigquery_updates" || stageId === "bigquery_ingestion") {
+      taskKvs = [
+        ["Pending Review", m.pending_review ?? 0],
+        ["Physical Tables", "Synced"],
+      ];
+      taskSecKvs.push(["Datasets", "branded_content, raw_ingestion"]);
     } else if (stageId === "classifier") {
       taskKvs = [
         ["Processed", m.processed ?? "--"],
@@ -1512,7 +1176,7 @@
     const activeRun = cfg.runs.find((r) => r.pipeline_run_id === gridSelectedRunId) || cfg.runs[0] || null;
     if (activeRun) gridSelectedRunId = activeRun.pipeline_run_id;
 
-    const defaultStage = gridWorkflowFilter === "classifier" ? "classifier" : "source_scrapers";
+    const defaultStage = gridWorkflowFilter === "classifier" ? "classifier" : (cfg.stageDefs[0] ? cfg.stageDefs[0].id : "website_ingestion");
     if (gridSelectedStageId !== null && !cfg.stageDefs.some((d) => d.id === gridSelectedStageId)) {
       gridSelectedStageId = defaultStage;
     }
@@ -1566,7 +1230,7 @@
       byId("cost-win-bq").textContent = typeof win.bigquery_est_usd === "number" ? C.formatUsd(win.bigquery_est_usd, 4) : "--";
     }
     if (byId("cost-win-bq-sub")) {
-      byId("cost-win-bq-sub").textContent = `MTD: ${typeof mtd.bigquery_est_usd === "number" ? C.formatUsd(mtd.bigquery_est_usd, 4) : "--"} · Incl. Huginn BQ`;
+      byId("cost-win-bq-sub").textContent = `MTD: ${typeof mtd.bigquery_est_usd === "number" ? C.formatUsd(mtd.bigquery_est_usd, 4) : "--"} · Consolidated BigQuery`;
     }
 
     const notesEl = byId("pm-costs-notes-body");

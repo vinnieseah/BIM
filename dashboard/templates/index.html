@@ -33,25 +33,25 @@
     <div class="between market-header-row" style="align-items: flex-end; gap: 14px; flex-wrap: wrap;">
       <div>
         <h1>Market overview</h1>
-        <div class="muted" style="margin-top:4px;" id="bpw-period-label">27 Jul 2026 – 23 Aug 2026 · Latest 4 Complete Weeks · Singapore</div>
+        <div class="muted" style="margin-top:4px;" id="bpw-period-label">All Dates · Active Singapore Sponsored Placements</div>
       </div>
       <div class="date-control-bar" style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
         <!-- Quick Date Presets -->
         <div class="seg date-seg" id="bpw-date-presets" aria-label="Date presets">
-          <button type="button" data-preset="4w" aria-pressed="true">4 Weeks</button>
+          <button type="button" data-preset="4w" aria-pressed="false">4 Weeks</button>
           <button type="button" data-preset="7d" aria-pressed="false">7 Days</button>
           <button type="button" data-preset="30d" aria-pressed="false">30 Days</button>
           <button type="button" data-preset="ytd" aria-pressed="false">2026 YTD</button>
-          <button type="button" data-preset="all" aria-pressed="false">All Dates</button>
+          <button type="button" data-preset="all" aria-pressed="true">All Dates</button>
         </div>
 
         <!-- Custom Date Range Controls -->
         <div class="date-inputs-pill" style="display: flex; align-items: center; gap: 6px; background: #ffffff; padding: 4px 8px 4px 12px; border-radius: 20px; border: 1px solid #e5e5ea; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
           <label for="bpw-start-date" style="font-size: 11px; font-weight: 650; color: #86868b; text-transform: uppercase; letter-spacing: 0.04em;">From</label>
-          <input type="date" id="bpw-start-date" value="2026-07-27" min="2025-01-01" max="2026-12-31" style="border: none; font-size: 12px; font-weight: 550; color: #1d1d1f; background: transparent; outline: none; padding: 2px 4px; font-family: inherit; cursor: pointer;">
+          <input type="date" id="bpw-start-date" value="" min="2025-01-01" max="2026-12-31" style="border: none; font-size: 12px; font-weight: 550; color: #1d1d1f; background: transparent; outline: none; padding: 2px 4px; font-family: inherit; cursor: pointer;">
           <span style="color: #c7c7cc; font-size: 12px;">–</span>
           <label for="bpw-end-date" style="font-size: 11px; font-weight: 650; color: #86868b; text-transform: uppercase; letter-spacing: 0.04em;">To</label>
-          <input type="date" id="bpw-end-date" value="2026-08-23" min="2025-01-01" max="2026-12-31" style="border: none; font-size: 12px; font-weight: 550; color: #1d1d1f; background: transparent; outline: none; padding: 2px 4px; font-family: inherit; cursor: pointer;">
+          <input type="date" id="bpw-end-date" value="" min="2025-01-01" max="2026-12-31" style="border: none; font-size: 12px; font-weight: 550; color: #1d1d1f; background: transparent; outline: none; padding: 2px 4px; font-family: inherit; cursor: pointer;">
           <button type="button" id="bpw-date-apply" class="date-apply-btn" style="background: #e46127; color: #ffffff; border: none; border-radius: 14px; padding: 5px 12px; font-size: 11px; font-weight: 650; cursor: pointer; transition: transform 120ms ease, background 120ms ease;">Apply</button>
         </div>
 
@@ -313,6 +313,7 @@
   </footer>
 </div>
 
-<script src="/static/app.js?v=3.2.4"></script>
+<script src="/static/dropdown.js?v=3.5.0"></script>
+<script src="/static/app.js?v=3.2.5"></script>
 </body>
 </html>

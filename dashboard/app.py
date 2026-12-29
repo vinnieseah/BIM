@@ -467,13 +467,11 @@ async def get_filters():
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-def sanitize_filters(filters: Optional[Dict[str, Any]] = None, default_dates: bool = True) -> Dict[str, Any]:
+def sanitize_filters(filters: Optional[Dict[str, Any]] = None, default_dates: bool = False) -> Dict[str, Any]:
     if not isinstance(filters, dict):
         filters = {}
     f = dict(filters)
-    if default_dates and (not f.get("start_date") or not f.get("end_date")):
-        f["start_date"] = "2026-07-27"
-        f["end_date"] = "2026-08-23"
+    # Never force hardcoded August 2026 dates; if dates are omitted, let queries return full unconstrained dataset
     if not f.get("publisher"):
         f["publisher"] = "All"
     if not f.get("final_industry"):
@@ -620,6 +618,35 @@ async def get_telegram_post(post_id: str):
         print(f"Error in /api/dashboard/telegram-post: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.api_route("/api/dashboard/social-performance", methods=["GET", "POST"])
+async def get_social_performance(request: Request):
+    filters = {}
+    if request.method == "POST":
+        try:
+            body = await request.json()
+            filters = body if isinstance(body, dict) else {}
+        except Exception:
+            filters = {}
+    else:
+        filters = dict(request.query_params)
+    filters = sanitize_filters(filters)
+    try:
+        return await asyncio.to_thread(bq_service.get_social_performance_summary, filters)
+    except Exception as e:
+        print(f"Error in /api/dashboard/social-performance: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/dashboard/social-post/{post_id:path}")
+async def get_social_post(post_id: str):
+    try:
+        res = await asyncio.to_thread(bq_service.get_social_post_detail, post_id)
+        return res
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error in /api/dashboard/social-post: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.api_route("/api/dashboard/content", methods=["GET", "POST"])
 async def get_content(request: Request):
     payload = await _extract_request_data(request)
@@ -669,6 +696,7 @@ async def get_pipeline_monitor_logs(
     try:
         payload = await asyncio.to_thread(
             fetch_pipeline_logs,
+            bq_service=bq_service,
             run_id=run_id,
             stage=stage,
             severity=severity or "ALL",

@@ -61,68 +61,11 @@
 
   const CHECKPOINTS = [1, 3, 8, 24, 48];
 
-  // Baseline Checkpoint Curves (Demo / Model Baselines)
-  const BASE_CURVES = {
-    telegram: [
-      [13000, 20500, 31000, 44500, 52000],
-      [9000, 24600, 40000, 55000, 65000],
-      [16000, 28000, 37000, 46500, 57000],
-      [7500, 14500, 23500, 35000, 44000],
-      [8000, 13000, 22000, 30000, 38500],
-      [6000, 11000, 18500, 26000, 32000],
-      [4500, 8500, 14000, 20000, 25000],
-      [5000, 9500, 15500, 22000, 27500],
-      [3000, 5500, 9000, 13000, 16000]
-    ],
-    instagram: [
-      [10000, 19000, 32000, 49000, 62000],
-      [8000, 17500, 30000, 45000, 59000],
-      [8500, 15000, 25000, 40000, 51000],
-      [6000, 12500, 23000, 35000, 42000],
-      [4000, 8500, 13000, 21000, 28000],
-      [3500, 7000, 12000, 18000, 23000],
-      [4500, 9000, 15000, 22000, 27000],
-      [3000, 6000, 10000, 15000, 19000],
-      [2000, 4000, 7000, 11000, 14000]
-    ],
-    tiktok: [
-      [12000, 24000, 41000, 68000, 83000],
-      [15000, 30000, 52000, 76000, 95000],
-      [9500, 18000, 35000, 57000, 72000],
-      [8000, 17000, 28000, 43000, 58000],
-      [5000, 13000, 21000, 34000, 46000],
-      [4000, 11000, 18000, 28000, 38000],
-      [6000, 14000, 24000, 38000, 50000],
-      [4500, 10000, 17000, 26000, 35000],
-      [2500, 6000, 10000, 16000, 22000]
-    ],
-    facebook: [
-      [14000, 23000, 35000, 53000, 67000],
-      [17000, 28000, 39000, 59000, 74000],
-      [13000, 23000, 34000, 45000, 61000],
-      [9000, 16000, 28000, 41000, 53000],
-      [6000, 11500, 17000, 24000, 34000],
-      [5000, 9500, 15000, 22000, 29000],
-      [5500, 10500, 16000, 23000, 31000],
-      [4000, 8000, 13000, 19000, 25000],
-      [2000, 4500, 8000, 12000, 16000]
-    ]
-  };
-
-  const METRIC_RATES = {
-    reactions: [0.0092, 0.0094, 0.006, 0.007, 0.005, 0.0065, 0.0055, 0.006, 0.004],
-    forwards: [0.00123, 0.00148, 0.0008, 0.001, 0.0008, 0.0009, 0.0007, 0.0008, 0.0005],
-    likes: [0.042, 0.026, 0.032, 0.028, 0.025, 0.027, 0.029, 0.024, 0.022],
-    shares: [0.006, 0.0035, 0.004, 0.003, 0.002, 0.003, 0.0025, 0.0028, 0.002],
-    comments: [0.0021, 0.0017, 0.0018, 0.0013, 0.0011, 0.0014, 0.0012, 0.0013, 0.001],
-    saves: [0.007, 0.004, 0.005, 0.003, 0.004, 0.0035, 0.0038, 0.0032, 0.0025]
-  };
-
   // State Management
   const state = {
-    startDate: '2026-07-27',
-    endDate: '2026-08-23',
-    datePreset: '4w',
+    startDate: '',
+    endDate: '',
+    datePreset: 'all',
     summary: null,
     weeklyTrend: [],
     publishers: [],
@@ -138,6 +81,7 @@
     expandedAds: false,
     platform: 'telegram',
     metric: 'views',
+    telegramData: null,
     crossType: 'industry',
     crossIndex: 0,
     explorerPage: 1,
@@ -153,17 +97,50 @@
   }
 
   function formatPeriodLabel(startStr, endStr, preset) {
+    const p = preset || state.datePreset;
+    if (p === 'all' || (!startStr && !endStr)) {
+      return 'All Historical Observations · Singapore';
+    }
     const s = formatDate(startStr);
     const e = formatDate(endStr);
-    const p = preset || state.datePreset;
     let suffix = 'Singapore';
     if (p === '4w') suffix = 'Latest 4 Complete Weeks · Singapore';
     else if (p === '7d') suffix = 'Latest 7 Days · Singapore';
     else if (p === '30d') suffix = 'Latest 30 Days · Singapore';
     else if (p === 'ytd') suffix = '2026 Year-to-Date · Singapore';
-    else if (p === 'all') suffix = 'All Historical Observations · Singapore';
     else suffix = 'Custom Date Range · Singapore';
     return `${s} – ${e} · ${suffix}`;
+  }
+
+  function computePresetDates(preset) {
+    if (preset === 'all') {
+      return { start: '', end: '' };
+    }
+    let refDate = new Date();
+    if (state.summary && state.summary.sponsored_content && state.summary.sponsored_content.latest_date) {
+      const parsed = new Date(state.summary.sponsored_content.latest_date + 'T00:00:00');
+      if (!isNaN(parsed.getTime())) refDate = parsed;
+    }
+    const pad = n => String(n).padStart(2, '0');
+    const toISO = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+    if (preset === '7d') {
+      const start = new Date(refDate);
+      start.setDate(start.getDate() - 6);
+      return { start: toISO(start), end: toISO(refDate) };
+    } else if (preset === '30d') {
+      const start = new Date(refDate);
+      start.setDate(start.getDate() - 29);
+      return { start: toISO(start), end: toISO(refDate) };
+    } else if (preset === '4w') {
+      const start = new Date(refDate);
+      start.setDate(start.getDate() - 27);
+      return { start: toISO(start), end: toISO(refDate) };
+    } else if (preset === 'ytd') {
+      const start = new Date(refDate.getFullYear(), 0, 1);
+      return { start: toISO(start), end: toISO(refDate) };
+    }
+    return { start: '', end: '' };
   }
 
   // DOM Helper
@@ -213,11 +190,11 @@
       state.weeklyTrend = trendRes;
 
       // Update Hero Metrics
-      const currContent = sumRes.sponsored_content ? sumRes.sponsored_content.exact : (sumRes.total_sponsored_content || 150);
-      const pctChange = sumRes.sponsored_content ? (sumRes.sponsored_content.pct_change >= 0 ? `+${sumRes.sponsored_content.pct_change}%` : `${sumRes.sponsored_content.pct_change}%`) : (sumRes.delta_sponsored_content || '+12.4%');
-      const compLabel = (sumRes.sponsored_content && sumRes.sponsored_content.comparison_label) || 'vs previous 28 days';
-      const uniqSponsors = sumRes.unique_sponsors ? (sumRes.unique_sponsors.exact || sumRes.unique_sponsors) : 79;
-      const multiPub = sumRes.multi_publisher_sponsors ? (sumRes.multi_publisher_sponsors.exact || sumRes.multi_publisher_sponsors) : 10;
+      const currContent = sumRes.sponsored_content ? sumRes.sponsored_content.exact : (sumRes.total_sponsored_content || 0);
+      const pctChange = sumRes.sponsored_content ? (sumRes.sponsored_content.pct_change >= 0 ? `+${sumRes.sponsored_content.pct_change}%` : `${sumRes.sponsored_content.pct_change}%`) : (sumRes.delta_sponsored_content || '0%');
+      const compLabel = (sumRes.sponsored_content && sumRes.sponsored_content.comparison_label) || 'all-time total';
+      const uniqSponsors = sumRes.unique_sponsors ? (sumRes.unique_sponsors.exact || sumRes.unique_sponsors) : 0;
+      const multiPub = sumRes.multi_publisher_sponsors ? (sumRes.multi_publisher_sponsors.exact || sumRes.multi_publisher_sponsors) : 0;
       const totalPkgs = sumRes.sponsored_packages ? (sumRes.sponsored_packages.exact || 0) : 0;
 
       $('hero-content-val').textContent = currContent;
@@ -265,7 +242,8 @@
 
       // Update Sales Opportunities Hero Count
       const opps = data.advertiser_opportunities || data.competitor_opportunities || [];
-      $('kpi-opps-val').textContent = opps.length || 25;
+      const totalOpps = (data.total_opportunities_count !== undefined) ? data.total_opportunities_count : opps.length;
+      $('kpi-opps-val').textContent = Number(totalOpps).toLocaleString();
 
       // Render Recent Sponsored Content
       renderRecentContent(data.recent_sponsored_content || data.recent_sponsored || []);
@@ -301,6 +279,25 @@
         </div>
       `;
     }).join('');
+  }
+
+  function updateRecentContentForAdvertiser(sponsorName) {
+    if (!state.competitors) return;
+    const allRecent = state.competitors.recent_sponsored_content || state.competitors.recent_sponsored || [];
+    if (!sponsorName || sponsorName === 'All') {
+      renderRecentContent(allRecent);
+      return;
+    }
+    const sLow = sponsorName.toLowerCase();
+    const filtered = allRecent.filter(it => {
+      const sp = (it.sponsor || it.company || it.sponsor_name || '').toLowerCase();
+      return sp.includes(sLow) || sLow.includes(sp);
+    });
+    if (filtered.length > 0) {
+      renderRecentContent(filtered);
+    } else {
+      renderRecentContent(allRecent);
+    }
   }
 
   // 3. Fetch Advertisers Intelligence
@@ -359,6 +356,9 @@
 
     // Load dynamic campaigns for this advertiser
     loadAdvertiserCampaigns(ad.sponsor_name);
+
+    // Update recent content for selected advertiser
+    updateRecentContentForAdvertiser(ad.sponsor_name);
 
     updatePerformanceWidgets();
   }
@@ -433,29 +433,94 @@
     $('bpw-more').textContent = state.expandedAds ? 'Show fewer' : `Show all ${filtered.length} advertisers`;
   }
 
-  // 4. Performance & Checkpoint Graphs
-  function getSeries(metricKey = state.metric) {
-    if (!state.selectedAd) return [];
-    const ad = state.selectedAd;
-    const baseList = BASE_CURVES[state.platform] || BASE_CURVES.telegram;
-
-    return ad.pubIndices
-      .filter(i => state.activePubs.has(i) && baseList[i])
-      .map(i => {
-        const mult = (ad.sponsor_name === 'Compass One' ? 0.75 : ad.sponsor_name === 'United Overseas Bank' ? 0.9 : 1.0);
-        const rate = (metricKey === 'views' ? 1.0 : (METRIC_RATES[metricKey] ? METRIC_RATES[metricKey][i] : 0.01));
-        const values = baseList[i].map(v => Math.round(v * mult * rate));
-        return { i, values };
-      });
+  // 4. Performance & Checkpoint Graphs (Strict BigQuery Telemetry)
+  async function fetchTelegramPerformance() {
+    if (state.telegramData) return state.telegramData;
+    try {
+      const res = await fetch('/api/dashboard/telegram-performance');
+      const data = await res.json();
+      state.telegramData = data;
+      return data;
+    } catch (e) {
+      console.warn('Failed to fetch telegram performance:', e);
+      return null;
+    }
   }
 
-  function updatePerformanceWidgets() {
+  async function fetchSocialPerformance(platform) {
+    if (!state.socialData) state.socialData = {};
+    if (state.socialData[platform]) return state.socialData[platform];
+    try {
+      const res = await fetch(`/api/dashboard/social-performance?platform=${encodeURIComponent(platform)}`);
+      const data = await res.json();
+      state.socialData[platform] = data;
+      return data;
+    } catch (e) {
+      console.warn('Failed to fetch social performance:', e);
+      return null;
+    }
+  }
+
+  async function updatePerformanceWidgets() {
     if (!state.selectedAd) return;
 
-    // 1. Metric Segment Buttons
-    const availableMetrics = PLATFORM_METRICS[state.platform] || PLATFORM_METRICS.telegram;
+    const platform = state.platform;
+    const isSocial = (platform === 'instagram' || platform === 'tiktok' || platform === 'facebook');
+    const isWebsite = (platform === 'website');
+
+    // 1. Metric Segment Buttons & Subtitles
+    if (isSocial) {
+      const platName = platform.charAt(0).toUpperCase() + platform.slice(1);
+      const availableMetrics = PLATFORM_METRICS[platform] || ['views', 'likes', 'comments'];
+      if (!availableMetrics.includes(state.metric)) {
+        state.metric = availableMetrics[0];
+      }
+
+      $('bpw-metrics').innerHTML = availableMetrics.map(m => `
+        <button class="cursor-interaction" data-metric="${m}" aria-pressed="${state.metric === m}">
+          ${METRIC_LABELS[m] || m}
+        </button>
+      `).join('');
+
+      $('bpw-publishers').innerHTML = state.selectedAd.pubIndices.map(i => `
+        <button class="cursor-interaction" data-pub-idx="${i}" aria-pressed="${state.activePubs.has(i)}">
+          <i class="swatch" style="border-color:${PUB_COLORS[i]};border-top-style:${i === 0 ? 'solid' : 'dashed'}"></i>
+          ${PUBLISHERS[i]}
+        </button>
+      `).join('');
+
+      $('bpw-summary-label').textContent = `${platName} · ${METRIC_LABELS[state.metric] || 'Views'} Observations`;
+      $('bpw-chart-subtitle').textContent = `Strict telemetry from raw_ingestion.social_metrics (${platName})`;
+
+      const socData = await fetchSocialPerformance(platform);
+      renderSocialChartAndSnapshot(socData, platform);
+      renderSocialBreakdown(socData, platform);
+      return;
+    }
+
+    if (isWebsite) {
+      $('bpw-metrics').innerHTML = `
+        <button class="cursor-interaction" aria-pressed="true">Placements</button>
+        <button class="cursor-interaction" aria-pressed="false">Disclosure</button>
+        <button class="cursor-interaction" aria-pressed="false">Campaigns</button>
+      `;
+      $('bpw-publishers').innerHTML = state.selectedAd.pubIndices.map(i => `
+        <button class="cursor-interaction" data-pub-idx="${i}" aria-pressed="${state.activePubs.has(i)}">
+          <i class="swatch" style="border-color:${PUB_COLORS[i]};border-top-style:${i === 0 ? 'solid' : 'dashed'}"></i>
+          ${PUBLISHERS[i]}
+        </button>
+      `).join('');
+      $('bpw-summary-label').textContent = 'Website Content · 9 Canonical Publishers';
+      $('bpw-chart-subtitle').textContent = 'Daily Apify Tasks · 01:00 SGT';
+      renderWebsiteInfo();
+      renderTelegramReactions(null);
+      return;
+    }
+
+    // Telegram Platform
+    const availableMetrics = ['views', 'reactions', 'forwards'];
     if (!availableMetrics.includes(state.metric)) {
-      state.metric = availableMetrics[0];
+      state.metric = 'views';
     }
 
     $('bpw-metrics').innerHTML = availableMetrics.map(m => `
@@ -464,7 +529,6 @@
       </button>
     `).join('');
 
-    // 2. Publisher Swatch Pills
     $('bpw-publishers').innerHTML = state.selectedAd.pubIndices.map(i => `
       <button class="cursor-interaction" data-pub-idx="${i}" aria-pressed="${state.activePubs.has(i)}">
         <i class="swatch" style="border-color:${PUB_COLORS[i]};border-top-style:${i === 0 ? 'solid' : 'dashed'}"></i>
@@ -472,100 +536,125 @@
       </button>
     `).join('');
 
-    // 3. Subtitle Label
-    const isMock = state.platform !== 'telegram';
-    $('bpw-summary-label').textContent = `${METRIC_LABELS[state.metric] || 'Views'} · ${isMock ? 'demonstration observations' : 'observations'}`;
-    $('bpw-chart-subtitle').textContent = isMock ? '1–48h post age (demo model)' : '1–48h post age';
+    $('bpw-summary-label').textContent = `${METRIC_LABELS[state.metric] || 'Views'} · Verified Telegram Observations`;
+    $('bpw-chart-subtitle').textContent = 'Strict telemetry from raw_ingestion.telegram_metrics';
 
-    // 4. Render SVG Chart & 48h Snapshot
-    renderChartAndSnapshot();
-
-    // 5. Render Telegram Reactions (if Telegram selected)
-    renderTelegramReactions();
+    const tgData = await fetchTelegramPerformance();
+    renderTelegramChartAndSnapshot(tgData);
+    renderTelegramReactions(tgData);
   }
 
-  function renderChartAndSnapshot() {
+  function renderSocialChartAndSnapshot(socData, platform) {
     const chartArea = $('bpw-chart');
     const snapshotArea = $('bpw-results');
-    const series = getSeries();
 
-    if (!series.length) {
-      chartArea.innerHTML = '<div class="empty" style="padding:40px 0;text-align:center;color:#888;">No comparable observations for selected filters</div>';
-      snapshotArea.innerHTML = '<div class="muted" style="padding-top:16px">No comparable observations</div>';
+    if (!socData || socData.status === 'SUSPENDED' || !socData.publisher_metrics || !socData.publisher_metrics.length) {
+      const platName = platform ? platform.charAt(0).toUpperCase() + platform.slice(1) : 'Social Media';
+      chartArea.innerHTML = `
+        <div class="apple-empty-state" style="padding: 48px 24px; text-align: center; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 240px;">
+          <div style="width: 48px; height: 48px; border-radius: 24px; background: rgba(0, 122, 255, 0.08); display: flex; align-items: center; justify-content: center; margin-bottom: 16px; color: #007aff;">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect>
+              <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path>
+              <line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line>
+            </svg>
+          </div>
+          <h4 style="margin: 0 0 8px 0; font-size: 16px; font-weight: 600; color: var(--text, #1c1c1e); letter-spacing: -0.01em;">${escapeHtml(platName)} Tracking Suspended</h4>
+          <p style="margin: 0 0 16px 0; font-size: 13px; color: var(--muted, #8e8e93); max-width: 320px; line-height: 1.4;">Stage 7 social media integration is pending approval. Active dashboard telemetry monitors Website and Telegram.</p>
+          <span style="display: inline-block; padding: 4px 10px; border-radius: 12px; background: rgba(142, 142, 147, 0.12); font-size: 11px; font-weight: 600; color: var(--muted, #636366); text-transform: uppercase; letter-spacing: 0.04em;">Stage 6 Production</span>
+        </div>
+      `;
+      snapshotArea.innerHTML = `<div class="muted" style="padding-top:16px;font-size:12px;text-align:center;">${escapeHtml(platName)} active tracking paused</div>`;
       return;
     }
 
-    // SVG Dimensions
+    const metricKey = state.metric;
+    const valKey = metricKey === 'views' ? 'avg_views' :
+                   metricKey === 'likes' ? 'avg_likes' :
+                   metricKey === 'comments' ? 'avg_comments' :
+                   metricKey === 'shares' ? 'avg_shares' :
+                   metricKey === 'saves' ? 'avg_saves' :
+                   metricKey === 'reactions' ? 'avg_likes' : 'avg_views';
+
+    const items = socData.publisher_metrics
+      .filter(p => p.platform.toLowerCase() === platform.toLowerCase())
+      .map(p => {
+        const pIdx = PUBLISHERS.indexOf(p.publisher);
+        return {
+          publisher: p.publisher,
+          pIdx: pIdx >= 0 ? pIdx : 0,
+          val: p[valKey] || 0,
+          postCount: p.post_count || 0,
+          er: p.avg_engagement_rate || 0
+        };
+      })
+      .filter(item => item.pIdx >= 0 && state.activePubs.has(item.pIdx) && item.val > 0);
+
+    if (!items.length) {
+      chartArea.innerHTML = `<div class="empty" style="padding:40px 0;text-align:center;color:#888;">No ${escapeHtml(platform)} ${escapeHtml(METRIC_LABELS[metricKey] || metricKey)} observations for selected publishers</div>`;
+      snapshotArea.innerHTML = '<div class="muted" style="padding-top:16px">No active observations</div>';
+      return;
+    }
+
+    items.sort((a, b) => b.val - a.val);
+
+    // SVG Bar Chart Dimensions
     const w = Math.max(240, Math.round(chartArea.clientWidth || 440));
     const h = 240;
-    const L = 45, R = 14, T = 14, B = 34;
+    const L = 50, R = 16, T = 16, B = 36;
+    const maxVal = Math.max(...items.map(it => it.val), 10);
+    const step = Math.pow(10, Math.floor(Math.log10(Math.max(maxVal / 4, 1))));
+    const ceilVal = Math.ceil(maxVal / step) * step;
 
-    const allValues = series.flatMap(s => s.values);
-    const peak = Math.max(...allValues, 10);
-    const step = Math.pow(10, Math.floor(Math.log10(Math.max(peak / 4, 1))));
-    const maxVal = Math.ceil(peak / step) * step;
+    const y = v => T + (h - T - B) * (1 - (v / ceilVal));
 
-    const x = t => L + ((t - 1) / 47) * (w - L - R);
-    const y = v => T + (h - T - B) * (1 - (v / maxVal));
+    let svg = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${escapeHtml(platform)} ${METRIC_LABELS[metricKey] || metricKey} across publishers">`;
 
-    let svg = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${METRIC_LABELS[state.metric]} across publishers">`;
-
-    // Horizontal Grid Lines & Y-Axis Labels
     for (let j = 0; j <= 4; j++) {
-      const v = (maxVal * j) / 4;
+      const v = (ceilVal * j) / 4;
       svg += `
         <line x1="${L}" x2="${w - R}" y1="${y(v)}" y2="${y(v)}" stroke="#e4e4e9" stroke-dasharray="2 2"/>
-        <text class="axis" x="${L - 7}" y="${y(v) + 4}" text-anchor="end">${compactNum(Math.round(v))}</text>
+        <text class="axis" x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${compactNum(Math.round(v))}</text>
       `;
     }
 
-    // X-Axis Labels (1h, 3h, 8h, 24h, 48h)
-    const timeLabels = w > 360 ? CHECKPOINTS : [1, 8, 24, 48];
-    for (const t of timeLabels) {
-      svg += `
-        <text class="axis" x="${x(t)}" y="${h - 8}" text-anchor="${t === 1 ? 'start' : t === 48 ? 'end' : 'middle'}">${t}h</text>
-      `;
-    }
+    const barWidth = Math.min(32, Math.max(12, Math.floor((w - L - R) / (items.length * 1.6))));
+    const slotWidth = (w - L - R) / items.length;
 
-    // Polylines & Data Circles
-    for (const { i, values } of series) {
-      const points = values.map((v, j) => `${x(CHECKPOINTS[j])},${y(v)}`).join(' ');
-      const isAO = i === 0;
+    items.forEach((item, idx) => {
+      const bx = L + idx * slotWidth + (slotWidth - barWidth) / 2;
+      const by = y(item.val);
+      const bh = Math.max(2, (h - B) - by);
+      const color = PUB_COLORS[item.pIdx] || '#ff8c4e';
+      const label = item.publisher.length > 8 ? item.publisher.slice(0, 7) + '…' : item.publisher;
+
       svg += `
-        <polyline points="${points}" fill="none" stroke="${PUB_COLORS[i]}" stroke-width="${isAO ? 3 : 2.2}" stroke-dasharray="${PUB_DASHES[i]}" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="${bx}" y="${by}" width="${barWidth}" height="${bh}" rx="4" fill="${color}" opacity="0.9">
+          <title>${escapeHtml(item.publisher)}: ${item.val.toLocaleString()} ${METRIC_LABELS[metricKey] || metricKey} (${item.postCount} posts, ${item.er}% ER)</title>
+        </rect>
+        <text class="axis" x="${bx + barWidth / 2}" y="${h - 10}" text-anchor="middle" font-size="10">${escapeHtml(label)}</text>
       `;
-      values.forEach((v, j) => {
-        svg += `
-          <circle cx="${x(CHECKPOINTS[j])}" cy="${y(v)}" r="3.5" fill="${PUB_COLORS[i]}" stroke="#fff" stroke-width="1.2">
-            <title>${PUBLISHERS[i]} · ${CHECKPOINTS[j]}h · ${v.toLocaleString()} ${METRIC_LABELS[state.metric]}</title>
-          </circle>
-        `;
-      });
-    }
+    });
 
     svg += '</svg>';
     chartArea.innerHTML = svg;
 
-    // Snapshot Widget Rankings at 48h
-    const ranked = series.slice().sort((a, b) => b.values[4] - a.values[4]);
-    const leader = ranked[0];
-    const topVal = leader.values[4];
-
+    // Snapshot Widget Rankings
+    const leader = items[0];
     snapshotArea.innerHTML = `
       <div class="snapshot-hero">
-        <div class="snapshot-big">${compactNum(topVal)}</div>
-        <div class="snapshot-name">${PUBLISHERS[leader.i]}</div>
+        <div class="snapshot-big">${compactNum(leader.val)}</div>
+        <div class="snapshot-name">${escapeHtml(leader.publisher)} · ${leader.er ? leader.er.toFixed(1) + '% ER' : ''}</div>
       </div>
       <div class="snapshot-list">
-        ${ranked.slice(1).map(({ i, values }) => {
-          const isAO = i === 0;
-          const val = values[4];
-          const pct = topVal ? Math.round((val / topVal) * 100) : 0;
+        ${items.slice(1).map(it => {
+          const isAO = it.publisher === 'AsiaOne';
+          const pct = leader.val ? Math.round((it.val / leader.val) * 100) : 0;
           return `
             <div class="result ${isAO ? 'asiaone-result' : ''}">
               <div>
-                <span>${PUBLISHERS[i]}</span>
-                <strong>${compactNum(val)}</strong>
+                <span>${escapeHtml(it.publisher)}</span>
+                <strong>${compactNum(it.val)} <small style="font-weight:400;color:#888;">(${it.er ? it.er.toFixed(1) + '%' : ''})</small></strong>
               </div>
               <div class="bar-track">
                 <b style="width:${pct}%;background:${isAO ? '#ff8c4e' : '#b5b5be'}"></b>
@@ -577,20 +666,276 @@
     `;
   }
 
-  // 5. Telegram Reactions Table
-  function renderTelegramReactions() {
+  function renderSocialBreakdown(socData, platform) {
     const area = $('bpw-emoji-area');
     if (!area) return;
 
-    // Hide if not Telegram
-    if (state.platform !== 'telegram') {
-      area.hidden = true;
-      area.style.display = 'none';
+    area.hidden = false;
+    area.style.display = '';
+
+    const platName = platform.charAt(0).toUpperCase() + platform.slice(1);
+    const titleEl = area.querySelector('h3');
+    if (titleEl) titleEl.textContent = `${platName} 15-day lifecycle velocity`;
+    const subEl = $('bpw-emoji-subtitle');
+    if (subEl) subEl.textContent = 'raw_ingestion.social_metrics';
+
+    const checkpoints = (socData && socData.lifecycle_checkpoints) || [];
+    if (!socData || socData.status === 'SUSPENDED' || !checkpoints.length) {
+      $('bpw-emojis').innerHTML = '<div class="muted" style="padding:24px;text-align:center;font-size:12px;">Stage 7 lifecycle velocity tracking suspended</div>';
       return;
     }
 
-    const series = getSeries('reactions');
-    if (!series.length) {
+    const cpMap = {};
+    checkpoints.forEach(c => {
+      cpMap[c.checkpoint] = c;
+    });
+
+    const cpKeys = ['baseline', 'day3', 'day5', 'day8', 'day11', 'day15'];
+    const cpLabels = ['Baseline', 'Day 3', 'Day 5', 'Day 8', 'Day 11', 'Day 15'];
+
+    const rows = [
+      {
+        metric: 'Avg Views',
+        vals: cpKeys.map(k => cpMap[k] ? compactNum(Math.round(cpMap[k].avg_views || 0)) : '--'),
+        final: cpMap['day15'] && cpMap['baseline'] && cpMap['baseline'].avg_views > 0
+               ? `+${Math.round(((cpMap['day15'].avg_views - cpMap['baseline'].avg_views) / cpMap['baseline'].avg_views) * 100)}%`
+               : '--'
+      },
+      {
+        metric: 'Avg Likes',
+        vals: cpKeys.map(k => cpMap[k] ? compactNum(Math.round(cpMap[k].avg_likes || 0)) : '--'),
+        final: cpMap['day15'] && cpMap['baseline'] && cpMap['baseline'].avg_likes > 0
+               ? `+${Math.round(((cpMap['day15'].avg_likes - cpMap['baseline'].avg_likes) / cpMap['baseline'].avg_likes) * 100)}%`
+               : '--'
+      },
+      {
+        metric: 'Avg Comments',
+        vals: cpKeys.map(k => cpMap[k] ? Math.round(cpMap[k].avg_comments || 0).toLocaleString() : '--'),
+        final: cpMap['day15'] && cpMap['baseline'] && cpMap['baseline'].avg_comments > 0
+               ? `+${Math.round(((cpMap['day15'].avg_comments - cpMap['baseline'].avg_comments) / cpMap['baseline'].avg_comments) * 100)}%`
+               : '--'
+      },
+      {
+        metric: 'Avg Engagement',
+        vals: cpKeys.map(k => cpMap[k] && cpMap[k].avg_engagement_rate ? `${cpMap[k].avg_engagement_rate.toFixed(2)}%` : '--'),
+        final: cpMap['day15'] && cpMap['day15'].avg_engagement_rate ? `${cpMap['day15'].avg_engagement_rate.toFixed(2)}%` : '--'
+      },
+      {
+        metric: 'Observations',
+        vals: cpKeys.map(k => cpMap[k] ? (cpMap[k].observation_count || 0).toString() : '0'),
+        final: `${checkpoints.reduce((sum, c) => sum + (c.observation_count || 0), 0)} Total`
+      }
+    ];
+
+    $('bpw-emojis').innerHTML = `
+      <div class="emoji-row emoji-header">
+        <span>Lifecycle Metric</span>
+        ${cpLabels.map(l => `<span>${l}</span>`).join('')}
+        <span>15d Growth</span>
+      </div>
+      ${rows.map((r, i) => `
+        <div class="emoji-row ${i === 0 ? 'emoji-ao' : ''}">
+          <span class="emoji-name">${escapeHtml(r.metric)}</span>
+          ${r.vals.map((v, idx) => `<span class="emoji-count"><span class="emoji-mobile">${cpLabels[idx]}: </span>${v}</span>`).join('')}
+          <strong class="emoji-total">${r.final}</strong>
+        </div>
+      `).join('')}
+    `;
+  }
+
+  function renderStage7Placeholder(platName) {
+    const chartArea = $('bpw-chart');
+    const snapshotArea = $('bpw-results');
+
+    chartArea.innerHTML = `
+      <div class="stage7-placeholder" style="padding: 36px 20px; text-align: center;">
+        <div style="display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:22px;background:#f2f2f7;color:#8e8e93;margin-bottom:12px;">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>
+        </div>
+        <div style="font-size:15px;font-weight:600;color:#1c1c1e;margin-bottom:6px;">${escapeHtml(platName)} Integration · Stage 7</div>
+        <p style="font-size:13px;color:#8e8e93;max-width:380px;margin:0 auto 14px;line-height:1.45;">
+          Social media ingestion for ${escapeHtml(platName)} is scheduled for Stage 7. Active ingestion currently monitors all 9 website publishers and 8 Telegram channels.
+        </p>
+        <span style="display:inline-block;padding:4px 12px;border-radius:12px;background:#e5e5ea;color:#3a3a3c;font-size:12px;font-weight:500;">
+          Scope: Website &amp; Telegram (Stages 1–6)
+        </span>
+      </div>
+    `;
+
+    snapshotArea.innerHTML = `
+      <div class="snapshot-hero" style="padding-top:20px;">
+        <div class="snapshot-big" style="color:#8e8e93;font-size:28px;">Stage 7</div>
+        <div class="snapshot-name">${escapeHtml(platName)} Scheduled</div>
+      </div>
+      <div style="font-size:12px;color:#8e8e93;padding:12px 0;line-height:1.45;">
+        Native social media API collectors and checkpoint tracking will be activated during Stage 7.
+      </div>
+    `;
+  }
+
+  function renderWebsiteInfo() {
+    const chartArea = $('bpw-chart');
+    const snapshotArea = $('bpw-results');
+    const ad = state.selectedAd;
+    const pubList = ad ? ad.pubIndices.map(i => PUBLISHERS[i]) : PUBLISHERS;
+
+    chartArea.innerHTML = `
+      <div class="website-info-card" style="padding: 24px 16px;">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
+          <span style="display:inline-block;width:8px;height:8px;border-radius:4px;background:#34c759;"></span>
+          <span style="font-size:14px;font-weight:600;color:#1c1c1e;">Daily Website Scrapers Active · 01:00 SGT</span>
+        </div>
+        <p style="font-size:13px;color:#636366;line-height:1.45;margin-bottom:16px;">
+          All 9 canonical publishers are ingested daily via Apify tasks. Placements for <strong>${escapeHtml(ad ? ad.sponsor_name : 'all advertisers')}</strong> are identified using disclosure parsing, sponsor matching, and rule-based classifier passes.
+        </p>
+        <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:10px;">
+          <div style="background:#f2f2f7;padding:12px;border-radius:10px;text-align:center;">
+            <div style="font-size:18px;font-weight:700;color:#1c1c1e;">${ad ? (ad.unique_publishers || ad.pubIndices.length || 1) : (state.publishers ? state.publishers.length : 9)}</div>
+            <div style="font-size:11px;color:#8e8e93;">Active Publishers</div>
+          </div>
+          <div style="background:#f2f2f7;padding:12px;border-radius:10px;text-align:center;">
+            <div style="font-size:18px;font-weight:700;color:#1c1c1e;">${ad ? (ad.website_count != null ? ad.website_count : (ad.website_content != null ? ad.website_content : (ad.platform === 'Website' ? ad.total_content : ad.total_content))) : (state.summary && state.summary.website_content ? state.summary.website_content.exact : (state.summary && state.summary.platforms ? state.summary.platforms.website : 714))}</div>
+            <div style="font-size:11px;color:#8e8e93;">Branded Articles</div>
+          </div>
+          <div style="background:#f2f2f7;padding:12px;border-radius:10px;text-align:center;">
+            <div style="font-size:18px;font-weight:700;color:#1c1c1e;">100%</div>
+            <div style="font-size:11px;color:#8e8e93;">Pipeline Delivery</div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    snapshotArea.innerHTML = `
+      <div class="snapshot-hero">
+        <div class="snapshot-big">${ad ? (ad.website_count != null ? ad.website_count : (ad.website_content != null ? ad.website_content : (ad.platform === 'Website' ? ad.total_content : ad.total_content))) : (state.summary && state.summary.website_content ? state.summary.website_content.exact : (state.summary && state.summary.platforms ? state.summary.platforms.website : 714))}</div>
+        <div class="snapshot-name">${ad ? escapeHtml(ad.sponsor_name) : 'Website'} Placements</div>
+      </div>
+      <div class="snapshot-list" style="margin-top:12px;">
+        ${pubList.slice(0, 4).map((pName) => `
+          <div class="result">
+            <div>
+              <span>${escapeHtml(pName)}</span>
+              <strong>Active</strong>
+            </div>
+            <div class="bar-track">
+              <b style="width:100%;background:#ff8c4e"></b>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  function renderTelegramChartAndSnapshot(tgData) {
+    const chartArea = $('bpw-chart');
+    const snapshotArea = $('bpw-results');
+
+    if (!tgData || !tgData.publisher_metrics || !tgData.publisher_metrics.length) {
+      chartArea.innerHTML = '<div class="empty" style="padding:40px 0;text-align:center;color:#888;">No Telegram observations recorded</div>';
+      snapshotArea.innerHTML = '<div class="muted" style="padding-top:16px">No Telegram data</div>';
+      return;
+    }
+
+    const pubMetrics = tgData.publisher_metrics;
+    const metricKey = state.metric;
+
+    const valKey = metricKey === 'views' ? 'avg_views' : (metricKey === 'reactions' ? 'avg_reactions' : 'avg_forwards');
+    const items = pubMetrics
+      .map(p => {
+        const pIdx = PUBLISHERS.indexOf(p.publisher);
+        return {
+          publisher: p.publisher,
+          pIdx: pIdx >= 0 ? pIdx : 0,
+          val: p[valKey] || 0,
+          postCount: p.post_count || 0
+        };
+      })
+      .filter(item => item.pIdx >= 0 && state.activePubs.has(item.pIdx) && item.val > 0);
+
+    if (!items.length) {
+      chartArea.innerHTML = '<div class="empty" style="padding:40px 0;text-align:center;color:#888;">No Telegram engagement data for selected publishers</div>';
+      snapshotArea.innerHTML = '<div class="muted" style="padding-top:16px">No active observations</div>';
+      return;
+    }
+
+    items.sort((a, b) => b.val - a.val);
+
+    // SVG Bar Chart Dimensions
+    const w = Math.max(240, Math.round(chartArea.clientWidth || 440));
+    const h = 240;
+    const L = 50, R = 16, T = 16, B = 36;
+    const maxVal = Math.max(...items.map(it => it.val), 10);
+    const step = Math.pow(10, Math.floor(Math.log10(Math.max(maxVal / 4, 1))));
+    const ceilVal = Math.ceil(maxVal / step) * step;
+
+    const y = v => T + (h - T - B) * (1 - (v / ceilVal));
+
+    let svg = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Telegram ${METRIC_LABELS[metricKey]} across publishers">`;
+
+    // Horizontal Grid Lines & Y-Axis Labels
+    for (let j = 0; j <= 4; j++) {
+      const v = (ceilVal * j) / 4;
+      svg += `
+        <line x1="${L}" x2="${w - R}" y1="${y(v)}" y2="${y(v)}" stroke="#e4e4e9" stroke-dasharray="2 2"/>
+        <text class="axis" x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${compactNum(Math.round(v))}</text>
+      `;
+    }
+
+    // Bars for each publisher
+    const barWidth = Math.min(32, Math.max(12, Math.floor((w - L - R) / (items.length * 1.6))));
+    const slotWidth = (w - L - R) / items.length;
+
+    items.forEach((item, idx) => {
+      const bx = L + idx * slotWidth + (slotWidth - barWidth) / 2;
+      const by = y(item.val);
+      const bh = (h - B) - by;
+      const color = PUB_COLORS[item.pIdx] || '#ff8c4e';
+      const label = item.publisher.length > 8 ? item.publisher.slice(0, 7) + '…' : item.publisher;
+
+      svg += `
+        <rect x="${bx}" y="${by}" width="${barWidth}" height="${bh}" rx="4" fill="${color}" opacity="0.9">
+          <title>${escapeHtml(item.publisher)}: ${item.val.toLocaleString()} ${METRIC_LABELS[metricKey] || metricKey} (${item.postCount} posts)</title>
+        </rect>
+        <text class="axis" x="${bx + barWidth / 2}" y="${h - 10}" text-anchor="middle" font-size="10">${escapeHtml(label)}</text>
+      `;
+    });
+
+    svg += '</svg>';
+    chartArea.innerHTML = svg;
+
+    // Snapshot Widget Rankings
+    const leader = items[0];
+    snapshotArea.innerHTML = `
+      <div class="snapshot-hero">
+        <div class="snapshot-big">${compactNum(leader.val)}</div>
+        <div class="snapshot-name">${escapeHtml(leader.publisher)}</div>
+      </div>
+      <div class="snapshot-list">
+        ${items.slice(1).map(it => {
+          const isAO = it.publisher === 'AsiaOne';
+          const pct = leader.val ? Math.round((it.val / leader.val) * 100) : 0;
+          return `
+            <div class="result ${isAO ? 'asiaone-result' : ''}">
+              <div>
+                <span>${escapeHtml(it.publisher)}</span>
+                <strong>${compactNum(it.val)}</strong>
+              </div>
+              <div class="bar-track">
+                <b style="width:${pct}%;background:${isAO ? '#ff8c4e' : '#b5b5be'}"></b>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  // 5. Telegram Reactions Table (Strict Telemetry from raw_ingestion.telegram_metrics)
+  function renderTelegramReactions(tgData) {
+    const area = $('bpw-emoji-area');
+    if (!area) return;
+
+    if (state.platform !== 'telegram' || !tgData) {
       area.hidden = true;
       area.style.display = 'none';
       return;
@@ -598,39 +943,40 @@
 
     area.hidden = false;
     area.style.display = '';
-    const emojis = ['❤️', '👍', '👎', '🔥', '😂', '👏'];
-    const weights = [
-      [0.43, 0.21, 0.08, 0.14, 0.09, 0.05],
-      [0.32, 0.19, 0.24, 0.10, 0.09, 0.06],
-      [0.35, 0.24, 0.12, 0.13, 0.09, 0.07],
-      [0.39, 0.20, 0.10, 0.14, 0.10, 0.07],
-      [0.37, 0.20, 0.15, 0.13, 0.09, 0.06],
-      [0.38, 0.22, 0.11, 0.13, 0.10, 0.06],
-      [0.36, 0.21, 0.13, 0.14, 0.10, 0.06],
-      [0.35, 0.20, 0.14, 0.15, 0.10, 0.06],
-      [0.40, 0.22, 0.09, 0.14, 0.09, 0.06]
-    ];
+
+    const titleEl = area.querySelector('h3');
+    if (titleEl) titleEl.textContent = 'Telegram reactions';
+    const subEl = $('bpw-emoji-subtitle');
+    if (subEl) subEl.textContent = '48h · observations';
+
+    const emojis = tgData.emoji_breakdown || [];
+    if (!emojis.length) {
+      $('bpw-emojis').innerHTML = '<div style="padding:16px;text-align:center;color:#888;">No emoji reactions recorded in raw_ingestion.telegram_metrics</div>';
+      return;
+    }
+
+    const topEmojis = emojis.slice(0, 6);
+    const totalReactions = emojis.reduce((sum, e) => sum + (e.count || 0), 0);
 
     $('bpw-emojis').innerHTML = `
       <div class="emoji-row emoji-header">
-        <span>Publisher</span>
-        ${emojis.map(e => `<span>${e}</span>`).join('')}
+        <span>Channel</span>
+        ${topEmojis.map(e => `<span>${e.emoji}</span>`).join('')}
         <span>Total</span>
       </div>
-      ${series.map(({ i, values }) => {
-        const total = values[4];
-        const wList = weights[i] || weights[0];
-        const counts = wList.slice(0, 5).map(p => Math.floor(total * p));
-        counts.push(total - counts.reduce((a, b) => a + b, 0));
-        const isAO = i === 0;
-
+      ${(tgData.publisher_metrics || []).slice(0, 5).map((p) => {
+        const isAO = p.publisher === 'AsiaOne';
+        const chEmojis = (tgData.channel_emojis && tgData.channel_emojis[p.publisher]) || {};
+        const pTotal = Object.values(chEmojis).reduce((a, b) => a + b, 0);
         return `
           <div class="emoji-row ${isAO ? 'emoji-ao' : ''}">
-            <span class="emoji-name">${PUBLISHERS[i]}</span>
-            ${counts.map((c, idx) => `
-              <span class="emoji-count"><span class="emoji-mobile">${emojis[idx]} </span>${c}</span>
-            `).join('')}
-            <strong class="emoji-total"><span class="emoji-mobile">Total </span>${total.toLocaleString()}</strong>
+            <span class="emoji-name">${escapeHtml(p.publisher)}</span>
+            ${topEmojis.map((e) => {
+              const count = chEmojis[e.emoji];
+              const displayCount = (count !== undefined && count > 0) ? count.toLocaleString() : '—';
+              return `<span class="emoji-count"><span class="emoji-mobile">${e.emoji} </span>${displayCount}</span>`;
+            }).join('')}
+            <strong class="emoji-total"><span class="emoji-mobile">Total </span>${pTotal > 0 ? pTotal.toLocaleString() : '—'}</strong>
           </div>
         `;
       }).join('')}
@@ -941,7 +1287,7 @@
                   <td><span class="pub-badge ${isAO ? 'ao' : ''}">${escapeHtml(r.publisher)}</span></td>
                   <td><strong>${escapeHtml(r.company || r.individual_company || 'Unidentified')}</strong></td>
                   <td style="color:#333;overflow-wrap:anywhere;">${escapeHtml(r.title || '')}</td>
-                  <td class="muted">${escapeHtml(r.format || r.platform || 'Article')}</td>
+                  <td class="muted"><span class="pub-badge" style="font-size:10px;background:#f2f2f7;color:#555;">${escapeHtml(r.platform || 'Website')}</span> ${escapeHtml(r.format || 'Article')}</td>
                   <td style="text-align:right;"><a href="${url}" target="_blank" rel="noopener noreferrer" class="link-btn">View ↗</a></td>
                 </tr>
               `;
@@ -1221,22 +1567,9 @@
         const preset = btn.dataset.preset;
         state.datePreset = preset;
 
-        if (preset === '4w') {
-          state.startDate = '2026-07-27';
-          state.endDate = '2026-08-23';
-        } else if (preset === '7d') {
-          state.startDate = '2026-08-17';
-          state.endDate = '2026-08-23';
-        } else if (preset === '30d') {
-          state.startDate = '2026-07-25';
-          state.endDate = '2026-08-23';
-        } else if (preset === 'ytd') {
-          state.startDate = '2026-01-01';
-          state.endDate = '2026-08-23';
-        } else if (preset === 'all') {
-          state.startDate = '2025-01-01';
-          state.endDate = '2026-12-31';
-        }
+        const range = computePresetDates(preset);
+        state.startDate = range.start;
+        state.endDate = range.end;
 
         reloadAllDashboardData();
       });
@@ -1288,8 +1621,8 @@
     // Sync date inputs in DOM
     const sInput = $('bpw-start-date');
     const eInput = $('bpw-end-date');
-    if (sInput && state.startDate) sInput.value = state.startDate;
-    if (eInput && state.endDate) eInput.value = state.endDate;
+    if (sInput) sInput.value = state.startDate || '';
+    if (eInput) eInput.value = state.endDate || '';
 
     // Sync preset buttons in DOM
     const presetContainer = $('bpw-date-presets');
@@ -1312,6 +1645,11 @@
   // Application Initialization
   async function init() {
     initEvents();
+
+    const periodLabel = $('bpw-period-label');
+    if (periodLabel) {
+      periodLabel.textContent = formatPeriodLabel(state.startDate, state.endDate, state.datePreset);
+    }
 
     // Parallel fetch of all independent BigQuery data
     await Promise.all([

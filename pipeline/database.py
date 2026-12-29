@@ -399,7 +399,7 @@ def merge_metrics(
       FROM UNNEST(@observations)
     ) AS S
     ON T.record_id = S.record_id OR (LOWER(T.channel) = S.channel AND T.message_id = S.message_id AND T.checkpoint = S.checkpoint)
-    WHEN MATCHED AND NOT (T.status = 'captured' AND S.status = 'pending') THEN
+    WHEN MATCHED AND NOT (T.status = 'captured' AND (S.status = 'pending' OR S.checkpoint = 'baseline')) THEN
       UPDATE SET
         record_id = S.record_id,
         channel = S.channel,

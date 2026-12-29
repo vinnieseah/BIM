@@ -30,6 +30,21 @@ scratch/
 htmlcov/
 *.log
 
+# Historical Evidence, Workbooks, Media, and Backups
+*.xlsx
+*.csv
+*.parquet
+*.jsonl
+screenshots/
+STAGE_6_SCREENSHOTS/
+STAGE_7_SCREENSHOTS/
+STAGE_7_EVIDENCE/
+BIM_Stage_1_5_Production_Evidence/
+tests/
+archive/
+evidence/
+backups/
+
 # Operating System & Editor Files
 .DS_Store
 Thumbs.db

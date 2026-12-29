@@ -30,8 +30,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from telethon import TelegramClient, events
-from telethon.errors import FloodWaitError
+from telethon.errors import FloodWaitError, UserAlreadyParticipantError
 from telethon.sessions import StringSession
+from telethon.tl.functions.channels import GetParticipantRequest, JoinChannelRequest
 from telethon.tl.types import (
     Channel,
     MessageEntityTextUrl,
@@ -239,6 +240,7 @@ async def process_telegram_message(
     dictionary: Any,
     channel_entity: Optional[Any] = None,
     save: bool = True,
+    discovery_method: str = "mtproto_realtime",
 ) -> Optional[Dict[str, Any]]:
     """Processes a single Telethon message for ingestion, sponsorship detection, and classification."""
     if not message or not getattr(message, "id", None):
@@ -271,9 +273,15 @@ async def process_telegram_message(
 
     message_id = int(message.id)
     pub_at = message.date.astimezone(timezone.utc) if message.date else datetime.now(timezone.utc)
+    discovery_delay_seconds = max(0.0, round((datetime.now(timezone.utc) - pub_at).total_seconds(), 1))
     text = message.message or message.raw_text or ""
     post_id = f"tg_{channel_username.lower()}_{message_id}"
     post_url = f"https://t.me/{channel_username}/{message_id}"
+
+    logger.info(
+        f"[{discovery_method.upper()}] Message {message_id} on @{channel_username} ({publisher}) "
+        f"- Discovery delay: {discovery_delay_seconds}s"
+    )
 
     # Extract destination URLs and reactions
     destination_urls = extract_destination_urls(message)
@@ -325,6 +333,8 @@ async def process_telegram_message(
         "forwards": forwards,
         "reactions": reactions_count,
         "reaction_breakdown": reaction_breakdown,
+        "discovery_method": discovery_method,
+        "discovery_delay_seconds": discovery_delay_seconds,
     }
 
     if save:
@@ -366,6 +376,23 @@ async def process_telegram_message(
                 merge_sponsors([sponsor_rec])
             except Exception as e:
                 logger.error(f"Failed to merge sponsored record {s_record_id}: {e}")
+
+            log_operation_event(
+                event_type="TELEGRAM_SPONSOR_DISCOVERED",
+                status="SUCCESS",
+                actor="telegram_worker",
+                target_id=s_record_id,
+                affected_record_ids=[s_record_id],
+                details={
+                    "channel": channel_username,
+                    "message_id": message_id,
+                    "publisher": publisher,
+                    "discovery_method": discovery_method,
+                    "discovery_delay_seconds": discovery_delay_seconds,
+                    "sponsors_raw": raw_sponsors,
+                    "evidence": evidence,
+                },
+            )
 
         # Enqueue performance tracking checkpoints
         enqueue_checkpoints_for_post(raw_post)
@@ -585,6 +612,82 @@ async def startup_catchup_and_reconcile(client: TelegramClient, dictionary: Any)
         logger.warning(f"Startup catch-up reconciliation failed: {e}")
 
 
+async def ensure_channel_memberships(client: TelegramClient, entities: Dict[str, Any]) -> bool:
+    """Verifies that the authenticated Telethon user account is an active member/participant
+    of all 9 official Singapore news publisher channels to ensure real-time MTProto push events."""
+    logger.info("Verifying MTProto channel memberships for real-time push event delivery...")
+    all_ok = True
+    for uname, entity in entities.items():
+        try:
+            is_joined = False
+            try:
+                await client(GetParticipantRequest(channel=entity, participant="me"))
+                is_joined = True
+            except Exception:
+                is_joined = False
+
+            if not is_joined:
+                logger.info(f"Account not joined to @{uname}. Joining channel...")
+                try:
+                    await client(JoinChannelRequest(channel=entity))
+                    logger.info(f"Successfully joined @{uname}!")
+                except UserAlreadyParticipantError:
+                    pass
+                except Exception as je:
+                    logger.error(f"Failed to join @{uname}: {je}")
+                    all_ok = False
+            else:
+                logger.info(f"  [JOINED] @{uname} membership verified.")
+        except Exception as e:
+            logger.warning(f"Error checking membership for @{uname}: {e}")
+            all_ok = False
+    return all_ok
+
+
+async def periodic_gap_recovery(
+    client: TelegramClient,
+    entities: Dict[str, Any],
+    dictionary: Any,
+    interval_seconds: int = 1800,
+) -> None:
+    """Periodically queries latest message IDs to detect and recover any gap from brief network drops."""
+    logger.info("Starting periodic MTProto gap recovery task (interval: 30m)...")
+    while RUNNING:
+        try:
+            await asyncio.sleep(interval_seconds)
+            logger.info("Executing periodic gap check across all 9 channels...")
+            from google.cloud import bigquery
+            bq = get_bigquery_client(location="asia-southeast1")
+
+            q = f"""
+            SELECT LOWER(channel) as ch, MAX(message_id) as max_mid
+            FROM `{config.GCP_PROJECT}.{config.BQ_RAW_DATASET}.{config.BQ_TELEGRAM_POSTS_TABLE}`
+            WHERE published_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR)
+            GROUP BY ch
+            """
+            max_mids = {r.ch: r.max_mid for r in bq.query(q).result()}
+
+            for uname, entity in entities.items():
+                last_id = max_mids.get(uname.lower())
+                if not last_id:
+                    continue
+                async for msg in client.iter_messages(entity, min_id=last_id, limit=50):
+                    if msg and msg.id:
+                        logger.info(f"Gap recovery found missing msg {msg.id} on @{uname}")
+                        await process_telegram_message(
+                            message=msg,
+                            client=client,
+                            dictionary=dictionary,
+                            channel_entity=entity,
+                            save=True,
+                            discovery_method="gap_catchup",
+                        )
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            logger.warning(f"Error in periodic_gap_recovery: {e}")
+
+
 async def backfill_historical_messages(
     client: TelegramClient,
     dictionary: Any,
@@ -748,6 +851,9 @@ async def main() -> None:
             except Exception as e2:
                 logger.error(f"Failed to resolve channel {uname} ({raw_id}): {e2}")
 
+    # Ensure account is joined to all 9 channels for real-time push events
+    await ensure_channel_memberships(client, entities)
+
     # Register real-time event handlers
     @client.on(events.NewMessage(chats=channel_peer_ids))
     async def handle_new_message(event: events.NewMessage.Event) -> None:
@@ -758,6 +864,7 @@ async def main() -> None:
                 client=client,
                 dictionary=dictionary,
                 save=True,
+                discovery_method="mtproto_realtime",
             )
         except Exception as e:
             logger.error(f"Error handling new Telegram message: {e}")
@@ -771,12 +878,16 @@ async def main() -> None:
                 client=client,
                 dictionary=dictionary,
                 save=True,
+                discovery_method="mtproto_edited",
             )
         except Exception as e:
             logger.error(f"Error handling edited Telegram message: {e}")
 
     # Start non-polling checkpoint tracker
     checkpoint_task = asyncio.create_task(checkpoint_worker(client, entities))
+
+    # Start periodic gap recovery task
+    gap_task = asyncio.create_task(periodic_gap_recovery(client, entities, dictionary))
 
     # Catch up on any pending checkpoints from the last 48 hours
     await startup_catchup_and_reconcile(client, dictionary)
@@ -801,9 +912,10 @@ async def main() -> None:
 
     # Graceful termination handlers
     def stop_worker(*args: Any) -> None:
-        nonlocal checkpoint_task
+        nonlocal checkpoint_task, gap_task
         logger.info("Termination signal received. Shutting down gracefully...")
         checkpoint_task.cancel()
+        gap_task.cancel()
         res = client.disconnect()
         if asyncio.iscoroutine(res):
             asyncio.create_task(res)
