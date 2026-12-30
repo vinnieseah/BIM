@@ -7066,16 +7066,17 @@ header.top .navigation button[aria-selected=true] {
 
 #bim-widget-collection .rank {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) 28px;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) auto;
   gap: 9px;
   align-items: center;
   font-size: 12px;
+  color: #1d1d1f;
 }
 
 #bim-widget-collection .track {
   height: 8px;
   border-radius: 4px;
-  background: #414145 !important;
+  background: #e5e5ea !important;
   overflow: hidden;
 }
 
@@ -7083,19 +7084,33 @@ header.top .navigation button[aria-selected=true] {
   display: block;
   height: 100%;
   border-radius: 4px;
-  background: #b4b4ba;
+  background: #8e8e93;
   transition: width 350ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 #bim-widget-collection .rank.ao span,
 #bim-widget-collection .rank.ao strong {
-  color: #ffab7c !important;
-  -webkit-text-fill-color: #ffab7c !important;
-  font-weight: 650;
+  color: #ff5a1f !important;
+  -webkit-text-fill-color: #ff5a1f !important;
+  font-weight: 700;
 }
 
 #bim-widget-collection .rank.ao .track b {
-  background: #ff894c;
+  background: #ff5a1f;
+}
+
+#bim-widget-collection .darkpanel .track {
+  background: #414145 !important;
+}
+
+#bim-widget-collection .darkpanel .track b {
+  background: #b4b4ba;
+}
+
+#bim-widget-collection .darkpanel .rank.ao span,
+#bim-widget-collection .darkpanel .rank.ao strong {
+  color: #ffab7c !important;
+  -webkit-text-fill-color: #ffab7c !important;
 }
 
 #bim-widget-collection .recent {
@@ -7831,18 +7846,21 @@ input[type="submit"]:active:not(:disabled),
   font-weight: 600;
   letter-spacing: -0.01em;
   line-height: 1.2;
+  background: #F2F2F4;
+  color: #1D1D1F;
+  border: 1px solid rgba(0, 0, 0, 0.06);
 }
 
 .badge-partner {
-  background: rgba(52, 199, 89, 0.12);
-  color: #248a3d;
-  border: 1px solid rgba(52, 199, 89, 0.25);
+  background: rgba(255, 90, 31, 0.08);
+  color: #E04810;
+  border: 1px solid rgba(255, 90, 31, 0.2);
 }
 
 .badge-prospect {
-  background: rgba(255, 149, 0, 0.12);
-  color: #c96800;
-  border: 1px solid rgba(255, 149, 0, 0.25);
+  background: #F2F2F4;
+  color: #6E6E73;
+  border: 1px solid rgba(0, 0, 0, 0.08);
 }
 
 /* Horizontal Publisher Comparison */
@@ -7970,9 +7988,10 @@ input[type="submit"]:active:not(:disabled),
 }
 
 .pos-hero-val {
-  font-size: 40px;
-  font-weight: 750;
-  color: #ffffff !important;
+  font-size: 38px;
+  font-weight: 800;
+  color: #FF5A1F !important;
+  -webkit-text-fill-color: #FF5A1F !important;
   letter-spacing: -0.04em;
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -7980,24 +7999,35 @@ input[type="submit"]:active:not(:disabled),
 
 .pos-hero-lbl {
   font-size: 12px;
-  color: #a1a1a6 !important;
+  font-weight: 500;
+  color: #86868B !important;
+  -webkit-text-fill-color: #86868B !important;
 }
 
 .pos-insight {
-  background: rgba(255, 255, 255, 0.08);
+  background: #F5F5F7 !important;
   border-left: 3px solid #FF5A1F;
-  border-radius: 4px 8px 8px 4px;
-  padding: 10px 12px;
-  font-size: 12px;
+  border-radius: 6px 12px 12px 6px;
+  padding: 12px 14px;
+  font-size: 12.5px;
   line-height: 1.45;
-  color: #e5e5ea !important;
+  color: #1D1D1F !important;
+  -webkit-text-fill-color: #1D1D1F !important;
 }
 
 .pos-competitors {
   display: flex;
   flex-direction: column;
   gap: 7px;
-  margin-top: 2px;
+  margin-top: 4px;
+}
+
+.pos-competitors-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1D1D1F !important;
+  -webkit-text-fill-color: #1D1D1F !important;
+  margin-bottom: 2px;
 }
 
 .pos-comp-item {
@@ -8005,21 +8035,22 @@ input[type="submit"]:active:not(:disabled),
   align-items: center;
   justify-content: space-between;
   font-size: 11.5px;
-  color: #dedee4 !important;
+  color: #1D1D1F !important;
+  -webkit-text-fill-color: #1D1D1F !important;
 }
 
 .pos-comp-bar {
-  height: 4px;
-  background: #48484d;
-  border-radius: 2px;
+  height: 5px;
+  background: #E5E5EA !important;
+  border-radius: 3px;
   overflow: hidden;
   margin-top: 3px;
 }
 
 .pos-comp-fill {
   height: 100%;
-  background: #FF5A1F;
-  border-radius: 2px;
+  background: #8E8E93 !important;
+  border-radius: 3px;
 }
 
 /* Compact Reaction Pills */
@@ -8050,6 +8081,41 @@ input[type="submit"]:active:not(:disabled),
   font-weight: 700;
   color: #1d1d1f;
   font-variant-numeric: tabular-nums;
+}
+
+/* Integrated Advertiser Summary Strip */
+.adv-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.adv-summary-card {
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.04);
+  border-radius: 18px;
+  padding: 14px 18px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.adv-summary-val {
+  font-size: 24px;
+  font-weight: 750;
+  color: #1d1d1f;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.adv-summary-lbl {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #86868b;
+  margin-top: 4px;
 }
 
 /* Interactive Heatmap Matrix Cells */

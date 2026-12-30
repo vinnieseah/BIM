@@ -350,19 +350,39 @@
     const badge = $('bpw-relationship-badge');
     if (badge) {
       if (ad.hasAsiaOne || ad.is_asiaone_client) {
-        badge.textContent = 'Active AsiaOne Partner';
+        badge.textContent = 'AsiaOne Partner';
         badge.className = 'badge-relationship badge-partner';
       } else {
-        badge.textContent = 'Competitor Only (Sales Prospect)';
+        badge.textContent = 'Competitor Prospect';
         badge.className = 'badge-relationship badge-prospect';
       }
     }
+
+    // Populate Bento Summary Strip
+    updateAdvertiserSummaryStrip(ad);
 
     // Load dynamic campaigns for this advertiser
     loadAdvertiserCampaigns(ad.sponsor_name);
 
     // Update recent content for selected advertiser
     updateRecentContentForAdvertiser(ad.sponsor_name);
+  }
+
+  function updateAdvertiserSummaryStrip(ad) {
+    const placementsEl = $('adv-sum-placements');
+    const campsEl = $('adv-sum-campaigns');
+    const pubsEl = $('adv-sum-publishers');
+    const aoShareEl = $('adv-sum-aoshare');
+
+    const totalPlacements = ad.total_content || ad.placement_count || 0;
+    const pubsCount = ad.unique_publishers || (ad.pubList ? ad.pubList.length : 1);
+    const aoCount = ad.asiaone_count || 0;
+    const aoShare = totalPlacements > 0 ? Math.round((aoCount / totalPlacements) * 100) : 0;
+
+    if (placementsEl) placementsEl.textContent = totalPlacements.toLocaleString();
+    if (pubsEl) pubsEl.textContent = pubsCount.toLocaleString();
+    if (aoShareEl) aoShareEl.textContent = `${aoShare}%`;
+    if (campsEl) campsEl.textContent = '…';
   }
 
   async function loadAdvertiserCampaigns(sponsorName) {
@@ -381,17 +401,25 @@
         totalPlacements = state.selectedAd.total_content || 0;
       }
 
+      const campsEl = $('adv-sum-campaigns');
+      if (campsEl) {
+        campsEl.textContent = state.campaigns.length.toLocaleString();
+      }
+
       let opts = `<option value="all" selected>All Placements (${totalPlacements})</option>`;
       state.campaigns.forEach((c) => {
-        const type = c.campaign_type === 'package' ? '[Package]' : (c.campaign_type === 'standalone' ? '[Standalone]' : '[Campaign]');
-        const snippet = (c.sample_title || 'Flight').slice(0, 28);
-        const label = `${type} ${snippet}… (${c.placement_count} posts · ${c.publishers})`;
-        opts += `<option value="${c.campaign_id}">${label}</option>`;
+        const typeBadge = c.campaign_type === 'package' ? '[Package] ' : (c.campaign_type === 'standalone' ? '[Standalone] ' : '');
+        const title = c.clean_title || c.sample_title || 'Flight';
+        const dateRange = (c.start_date && c.end_date) ? ` · ${c.start_date === c.end_date ? c.start_date : `${c.start_date} – ${c.end_date}`}` : '';
+        const label = `${typeBadge}${title} (${c.placement_count} posts · ${c.publishers}${dateRange})`;
+        opts += `<option value="${c.campaign_id}">${escapeHtml(label)}</option>`;
       });
       select.innerHTML = opts;
     } catch (e) {
       console.warn('Failed to load campaigns:', e);
       select.innerHTML = '<option value="all" selected>All Placements</option>';
+      const campsEl = $('adv-sum-campaigns');
+      if (campsEl) campsEl.textContent = '0';
     }
 
     updatePerformanceWidgets();
@@ -517,6 +545,32 @@
     }
 
     // 3. Main Chart / Content View
+    if (perfData.is_suspended) {
+      $('bpw-perf-title').textContent = `${perfData.sponsor || 'Advertiser'} · Stage 7 Preview`;
+      $('bpw-chart-subtitle').textContent = perfData.suspended_message || 'Social media tracking suspended';
+      const chartArea = $('bpw-chart');
+      if (chartArea) {
+        chartArea.innerHTML = `
+          <div class="empty" style="padding:48px 24px;text-align:center;">
+            <div style="font-size:28px;margin-bottom:8px;">⏸️</div>
+            <div style="font-size:15px;font-weight:600;color:#1d1d1f;margin-bottom:6px;">Stage 7 Social Media Ingestion Suspended</div>
+            <div style="font-size:13px;color:#86868b;max-width:420px;margin:0 auto;line-height:1.4;">${escapeHtml(perfData.suspended_message || 'Instagram, Facebook, and TikTok tracking are suspended to prevent third-party API costs.')}</div>
+          </div>
+        `;
+      }
+      const snap = $('bpw-results');
+      if (snap) {
+        snap.innerHTML = `
+          <div class="pos-card" style="text-align:center;padding:32px 16px;">
+            <div style="font-size:13px;color:#86868b;">Platform tracking inactive</div>
+            <div style="font-size:12px;color:#a1a1a6;margin-top:8px;">Zero API usage incurred</div>
+          </div>
+        `;
+      }
+      renderCompactReactions([], perfData);
+      return;
+    }
+
     if (!isCampaign) {
       // Publisher Comparison View
       $('bpw-perf-title').textContent = `Publisher comparison · ${perfData.sponsor}`;
@@ -534,7 +588,7 @@
     }
 
     // 4. Reactions Breakdown
-    renderCompactReactions(perfData.emoji_breakdown);
+    renderCompactReactions(perfData.emoji_breakdown, perfData);
   }
 
   function renderPublisherComparison(perfData) {
@@ -569,17 +623,20 @@
           const color = PUB_COLORS[idx] || '#FF5A1F';
           const val = getVal(p);
           const pct = Math.round((val / maxVal) * 100);
-          const hasTg = p.telegram_placements > 0;
+          const tgCount = p.telegram_placements ?? p.telegram_count ?? 0;
+          const webCount = p.website_placements ?? p.website_count ?? 0;
+          const hasTg = tgCount > 0;
+          const sampleSize = p.sample_size ?? tgCount;
           const isAO = p.publisher === 'AsiaOne';
 
           let metricDetail = '';
           if (metric === 'placements') {
             const parts = [];
-            if (p.website_placements > 0) parts.push(`${p.website_placements} web`);
-            if (p.telegram_placements > 0) parts.push(`${p.telegram_placements} tg`);
-            metricDetail = parts.join(' · ');
+            if (webCount > 0) parts.push(`${webCount} web`);
+            if (tgCount > 0) parts.push(`${tgCount} tg`);
+            metricDetail = parts.join(' · ') || `${val} total`;
           } else if (metric === 'views') {
-            metricDetail = hasTg ? `avg ${compactNum(p.avg_views)} (${p.sample_size} tg)` : 'No TG posts';
+            metricDetail = hasTg ? `avg ${compactNum(p.avg_views)} (${sampleSize} tg)` : 'No TG posts';
           } else if (metric === 'reactions') {
             metricDetail = hasTg ? `avg ${p.avg_reactions} reactions` : 'No TG posts';
           } else if (metric === 'forwards') {
@@ -762,20 +819,28 @@
     `;
   }
 
-  function renderCompactReactions(emojis) {
+  function renderCompactReactions(emojis, perfData) {
     const area = $('bpw-emoji-area');
     const container = $('bpw-emojis');
     const sub = $('bpw-emoji-subtitle');
     if (!area || !container) return;
 
+    const totalFromPerf = perfData && typeof perfData.total_reactions === 'number' ? perfData.total_reactions : null;
+
     if (!emojis || !emojis.length) {
-      container.innerHTML = '<div class="muted" style="padding:12px;text-align:center;font-size:12px;">No Telegram emoji reactions observed for selected scope</div>';
-      if (sub) sub.textContent = '0 reactions observed';
+      if (totalFromPerf && totalFromPerf > 0) {
+        if (sub) sub.textContent = `${totalFromPerf.toLocaleString()} total reactions recorded`;
+        container.innerHTML = `<div class="muted" style="padding:12px;text-align:center;font-size:12px;">Individual emoji breakdown unavailable for historical baseline posts (${totalFromPerf.toLocaleString()} total reactions observed across tracked posts)</div>`;
+      } else {
+        container.innerHTML = '<div class="muted" style="padding:12px;text-align:center;font-size:12px;">No Telegram emoji reactions observed for selected scope</div>';
+        if (sub) sub.textContent = '0 reactions observed';
+      }
       return;
     }
 
     const total = emojis.reduce((s, e) => s + (e.count || 0), 0);
-    if (sub) sub.textContent = `${total.toLocaleString()} total reactions observed`;
+    const displayTotal = total > 0 ? total : (totalFromPerf || 0);
+    if (sub) sub.textContent = `${displayTotal.toLocaleString()} total reactions observed`;
 
     container.innerHTML = `
       <div class="emoji-pill-grid">
@@ -998,6 +1063,7 @@
         const isAO = name === 'AsiaOne';
         const count = p.count || p.sponsored_count || 0;
         const pct = Math.round((count / maxCount) * 100);
+        const sharePct = (p.percentage != null) ? `${p.percentage}%` : `${pct}%`;
 
         return `
           <div class="rank ${isAO ? 'ao' : ''}">
@@ -1005,7 +1071,7 @@
             <div class="track">
               <b style="width:${pct}%"></b>
             </div>
-            <strong style="text-align:right">${count}</strong>
+            <strong style="text-align:right">${count.toLocaleString()} <span style="font-size:11px;font-weight:400;color:#86868b;">(${sharePct})</span></strong>
           </div>
         `;
       }).join('');

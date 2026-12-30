@@ -163,10 +163,16 @@ LEFT JOIN `{PROJECT_ID}.{DATASET_ID}.dictionary` parent_d
   ON d.parent_sponsor_id = parent_d.sponsor_id
 WHERE s.deleted_at IS NULL
   AND LOWER(COALESCE(s.source_platform, '')) IN ('website', 'telegram')
-  AND COALESCE(s.review_status, '') != 'PENDING'
+)"""
+
+PHYSICAL_BASE_CONTENT = PHYSICAL_DASHBOARD_CONTENT
+PHYSICAL_DASHBOARD_CONTENT = f"""(
+SELECT * FROM {PHYSICAL_BASE_CONTENT}
+WHERE COALESCE(review_status, '') != 'PENDING'
 )"""
 
 VIEW_NAME = PHYSICAL_DASHBOARD_CONTENT
+REVIEW_VIEW_NAME = PHYSICAL_BASE_CONTENT
 DICTIONARY_TABLE = f"`{PROJECT_ID}.{DATASET_ID}.dictionary`"
 SPONSORS_TABLE = f"`{PROJECT_ID}.{DATASET_ID}.sponsors`"
 INDUSTRY_OUTPUT_TABLE = SPONSORS_TABLE
@@ -2489,6 +2495,30 @@ class BigQueryDataService:
 
         if platform in ("website", "telegram"):
             conds.append(f"LOWER(s.source_platform) = '{platform}'")
+        elif platform in ("instagram", "facebook", "tiktok"):
+            return {
+                "sponsor": sponsor or "Unknown",
+                "sponsor_id": sponsor_id,
+                "industry": "General",
+                "is_campaign_view": False,
+                "total_placements": 0,
+                "publishers_summary": [],
+                "publisher_metrics": [],
+                "asiaone_positioning": {
+                    "is_client": False,
+                    "asiaone_placements": 0,
+                    "competitor_placements": 0,
+                    "total_placements": 0,
+                    "asiaone_share_pct": 0.0,
+                    "top_competitors": [],
+                    "sales_insight": f"{platform.capitalize()} monitoring suspended pending Stage 7 approval. Zero placements observed."
+                },
+                "campaign_details": None,
+                "emoji_breakdown": [],
+                "total_reactions": 0,
+                "is_suspended": True,
+                "suspended_message": f"{platform.capitalize()} monitoring suspended pending Stage 7 approval. Zero placements observed."
+            }
 
         is_campaign_view = False
         if campaign_id and campaign_id != "all":
@@ -2664,8 +2694,11 @@ class BigQueryDataService:
                 "publisher": pub,
                 "placement_count": data["placement_count"],
                 "website_count": data["website_count"],
+                "website_placements": data["website_count"],
                 "telegram_count": data["telegram_count"],
+                "telegram_placements": data["telegram_count"],
                 "observed_posts": len(v_list),
+                "sample_size": len(v_list),
                 "post_count": data["telegram_count"],
                 "avg_views": round(sum(v_list) / len(v_list)) if v_list else None,
                 "max_views": max(v_list) if v_list else None,
@@ -2770,6 +2803,7 @@ class BigQueryDataService:
             }
 
         emoji_breakdown = [{"emoji": k, "count": v} for k, v in sorted(all_emojis.items(), key=lambda x: x[1], reverse=True)]
+        total_reactions = sum(sum(data["reactions_list"]) for data in pub_groups.values() if data["reactions_list"])
 
         return {
             "sponsor": sponsor_name,
@@ -2781,7 +2815,8 @@ class BigQueryDataService:
             "publisher_metrics": publishers_summary,
             "asiaone_positioning": asiaone_positioning,
             "campaign_details": campaign_details,
-            "emoji_breakdown": emoji_breakdown
+            "emoji_breakdown": emoji_breakdown,
+            "total_reactions": total_reactions
         }
 
     def get_telegram_post_detail(self, post_identifier: str) -> Dict[str, Any]:
@@ -3249,12 +3284,12 @@ class BigQueryDataService:
                 IF(UPPER(s.review_status) IN ('COMPLETED', 'AUTO_MATCHED', 'APPROVED'), 'Done', s.review_flag) AS current_review_flag,
                 IF(UPPER(s.review_status) IN ('COMPLETED', 'AUTO_MATCHED', 'APPROVED'), 'Final', 'Pending') AS human_review_status,
                 s.published_at AS updated_at
-            FROM {VIEW_NAME} s
+            FROM {REVIEW_VIEW_NAME} s
             WHERE s.deleted_at IS NULL
               AND LOWER(COALESCE(s.source_platform, '')) IN ('website', 'telegram')
               AND (
                   UPPER(s.review_status) IN ('COMPLETED', 'AUTO_MATCHED', 'APPROVED')
-                  OR (UPPER(s.review_status) = 'PENDING' AND s.review_flag NOT IN ('No Review', 'Done', 'auto_passed'))
+                  OR (UPPER(s.review_status) = 'PENDING' AND COALESCE(s.review_flag, 'Needs Review') NOT IN ('No Review', 'Done', 'auto_passed'))
               )
         ),
         weekly_cohort_aggregates AS (
@@ -3472,12 +3507,12 @@ class BigQueryDataService:
                 IF(UPPER(s.review_status) IN ('COMPLETED', 'AUTO_MATCHED', 'APPROVED'), 'Done', s.review_flag) AS current_review_flag,
                 IF(UPPER(s.review_status) IN ('COMPLETED', 'AUTO_MATCHED', 'APPROVED'), 'Final', 'Pending') AS human_review_status,
                 s.published_at AS updated_at
-            FROM {VIEW_NAME} s
+            FROM {REVIEW_VIEW_NAME} s
             WHERE s.deleted_at IS NULL
               AND LOWER(COALESCE(s.source_platform, '')) IN ('website', 'telegram')
               AND (
                   UPPER(s.review_status) IN ('COMPLETED', 'AUTO_MATCHED', 'APPROVED')
-                  OR (UPPER(s.review_status) = 'PENDING' AND s.review_flag NOT IN ('No Review', 'Done', 'auto_passed'))
+                  OR (UPPER(s.review_status) = 'PENDING' AND COALESCE(s.review_flag, 'Needs Review') NOT IN ('No Review', 'Done', 'auto_passed'))
               )
         ),
         weekly_cohorts AS (
@@ -3576,11 +3611,11 @@ class BigQueryDataService:
             where_clauses.append("UPPER(s.review_status) IN ('COMPLETED', 'AUTO_MATCHED', 'APPROVED')")
         elif status in ("Pending", "Outstanding"):
             where_clauses.append("UPPER(s.review_status) = 'PENDING'")
-            where_clauses.append("s.review_flag NOT IN ('No Review', 'Done', 'auto_passed')")
+            where_clauses.append("COALESCE(s.review_flag, 'Needs Review') NOT IN ('No Review', 'Done', 'auto_passed')")
         elif status in ("Completed", "Done", "Final", "Human Reviewed"):
             where_clauses.append("UPPER(s.review_status) IN ('COMPLETED', 'AUTO_MATCHED', 'APPROVED')")
         else:
-            where_clauses.append("(UPPER(s.review_status) IN ('COMPLETED', 'AUTO_MATCHED', 'APPROVED') OR (UPPER(s.review_status) = 'PENDING' AND s.review_flag NOT IN ('No Review', 'Done', 'auto_passed')))")
+            where_clauses.append("(UPPER(s.review_status) IN ('COMPLETED', 'AUTO_MATCHED', 'APPROVED') OR (UPPER(s.review_status) = 'PENDING' AND COALESCE(s.review_flag, 'Needs Review') NOT IN ('No Review', 'Done', 'auto_passed')))")
 
         if review_flag != "All" and not is_done_flag:
             if review_flag in ("Check", "Needs Check"):
@@ -3622,7 +3657,7 @@ class BigQueryDataService:
                 s.confidence_score,
                 s.method AS classification_method,
                 COUNT(*) OVER() as filtered_total
-            FROM {VIEW_NAME} s
+            FROM {REVIEW_VIEW_NAME} s
             WHERE {where_sql_s}
             ORDER BY s.published_at DESC, s.record_id ASC
             LIMIT @limit OFFSET @offset
@@ -3643,9 +3678,9 @@ class BigQueryDataService:
         ),
         global_stats AS (
             SELECT COUNT(DISTINCT s.record_id) as outstanding_count
-            FROM {VIEW_NAME} s
+            FROM {REVIEW_VIEW_NAME} s
             WHERE s.deleted_at IS NULL AND UPPER(s.review_status) = 'PENDING'
-              AND s.review_flag NOT IN ('No Review', 'Done', 'auto_passed')
+              AND COALESCE(s.review_flag, 'Needs Review') NOT IN ('No Review', 'Done', 'auto_passed')
         )
         SELECT
             f.*,
@@ -3670,9 +3705,9 @@ class BigQueryDataService:
             tot_cnt = 0
             out_cnt_sql = f"""
                 SELECT COUNT(DISTINCT s.record_id) as total
-                FROM {VIEW_NAME} s
+                FROM {REVIEW_VIEW_NAME} s
                 WHERE s.deleted_at IS NULL AND UPPER(s.review_status) = 'PENDING'
-                  AND s.review_flag NOT IN ('No Review', 'Done', 'auto_passed')
+                  AND COALESCE(s.review_flag, 'Needs Review') NOT IN ('No Review', 'Done', 'auto_passed')
             """
             out_rows = list(self.client.query(out_cnt_sql).result())
             out_cnt = out_rows[0].total if out_rows else 0
@@ -6684,6 +6719,15 @@ class BigQueryDataService:
             is_pkg = bool(r["package_id"])
             is_std = (r["campaign_id"] == "standalone")
             camp_type = "standalone" if is_std else ("package" if is_pkg else "campaign")
+            raw_title = r["sample_title"] or ("Standalone Placements" if is_std else "Sponsored Campaign Flight")
+            cleaned = re.sub(r'\[(?:ad|sponsored|advertisement)\]\s*', '', raw_title, flags=re.IGNORECASE)
+            cleaned = re.sub(r'^(?:campaign|flight|package)[\s:\-]+', '', cleaned, flags=re.IGNORECASE)
+            cleaned = re.sub(r'[^\w\s\-\'\"&.,!?()]+', ' ', cleaned).strip()
+            if not cleaned:
+                cleaned = "Standalone Placements" if is_std else f"Campaign Flight ({r['campaign_id']})"
+            elif len(cleaned) > 42:
+                cleaned = cleaned[:40].rstrip() + "…"
+
             out.append({
                 "campaign_key": r["campaign_key"],
                 "campaign_id": r["campaign_id"],
@@ -6695,7 +6739,8 @@ class BigQueryDataService:
                 "platforms": r["platforms"] or "",
                 "start_date": r["start_date"].strftime("%Y-%m-%d") if r["start_date"] else None,
                 "end_date": r["end_date"].strftime("%Y-%m-%d") if r["end_date"] else None,
-                "sample_title": r["sample_title"] or ("Standalone Placements" if is_std else "Sponsored Campaign Flight")
+                "sample_title": raw_title,
+                "clean_title": cleaned
             })
         return out
 

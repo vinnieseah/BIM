@@ -109,7 +109,7 @@
 
     <!-- Overview Bottom Row: Publisher Share (1fr) + Recent Sponsored Content (1fr) -->
     <div class="bottom" style="margin-bottom: 32px;">
-      <section class="panel darkpanel" style="background:#202022!important;color:white!important">
+      <section class="panel" id="card-publisher-share">
         <h3>Publisher share</h3>
         <div id="bpw-rank" class="ranking"></div>
       </section>
@@ -136,7 +136,7 @@
         <div class="seg" id="bpw-filters">
           <button data-filter="all" aria-pressed="true">All advertisers</button>
           <button data-filter="prospects" aria-pressed="false">Prospects</button>
-          <button data-filter="asiaone" aria-pressed="false">AsiaOne clients</button>
+          <button data-filter="asiaone" aria-pressed="false">With AsiaOne</button>
         </div>
         <input id="bpw-search" type="search" placeholder="Search advertiser or industry…" aria-label="Search advertiser">
       </div>
@@ -156,11 +156,8 @@
     <!-- Selected Advertiser Header & Filter Cascade -->
     <div class="between sectiontitle" id="bpw-selected-header" style="align-items: flex-end; gap: 12px; flex-wrap: wrap;">
       <div>
-        <div style="display:flex; align-items:center; gap: 10px;">
-          <h2 id="bpw-selected" style="margin:0;">Grab</h2>
-          <span id="bpw-relationship-badge" class="badge-relationship">Active AsiaOne Partner</span>
-        </div>
-        <div id="bpw-profile" class="muted" style="margin-top:3px">Transport & Delivery · 5 publishers</div>
+        <h2 id="bpw-selected" style="margin:0;">Grab</h2>
+        <div id="bpw-profile" class="muted" style="margin-top:4px">Transport & Delivery · 5 publishers</div>
       </div>
       <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
         <label class="platform-picker" id="bpw-campaign-picker">
@@ -175,8 +172,31 @@
             <option value="all" selected>All platforms</option>
             <option value="website">Website</option>
             <option value="telegram">Telegram</option>
+            <option value="instagram">Instagram (Stage 7)</option>
+            <option value="facebook">Facebook (Stage 7)</option>
+            <option value="tiktok">TikTok (Stage 7)</option>
           </select>
         </label>
+      </div>
+    </div>
+
+    <!-- Integrated Advertiser Summary Strip -->
+    <div class="adv-summary-strip" id="bpw-adv-summary-strip" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 18px;">
+      <div class="adv-summary-card">
+        <div class="adv-summary-val" id="adv-sum-placements">—</div>
+        <div class="adv-summary-lbl">Observed Placements</div>
+      </div>
+      <div class="adv-summary-card">
+        <div class="adv-summary-val" id="adv-sum-campaigns">—</div>
+        <div class="adv-summary-lbl">Inferred Campaigns</div>
+      </div>
+      <div class="adv-summary-card">
+        <div class="adv-summary-val" id="adv-sum-publishers">—</div>
+        <div class="adv-summary-lbl">Publishers Used</div>
+      </div>
+      <div class="adv-summary-card">
+        <div class="adv-summary-val" id="adv-sum-aoshare">—</div>
+        <div class="adv-summary-lbl">AsiaOne Share</div>
       </div>
     </div>
 
@@ -192,7 +212,7 @@
         <div class="chart" id="bpw-chart"></div>
       </section>
 
-      <section class="panel darkpanel snapshot-widget" id="bpw-perf-snapshot-card" style="background:#202022!important;color:#fff!important">
+      <section class="panel snapshot-widget" id="bpw-perf-snapshot-card">
         <h3 id="bpw-snapshot-title">AsiaOne positioning</h3>
         <div class="muted" id="bpw-summary-label">Competitive market share</div>
         <div id="bpw-results"></div>
