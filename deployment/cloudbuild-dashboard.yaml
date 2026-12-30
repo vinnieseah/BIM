@@ -1,0 +1,21 @@
+steps:
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'build-dashboard'
+    args:
+      - 'build'
+      - '-f'
+      - 'deployment/dashboard.Dockerfile'
+      - '-t'
+      - 'asia-southeast1-docker.pkg.dev/asiaone-generative-ai/cloud-run-source-deploy/bim-dashboard:v3.3.0'
+      - '-t'
+      - 'asia-southeast1-docker.pkg.dev/asiaone-generative-ai/cloud-run-source-deploy/bim-dashboard:latest'
+      - '-t'
+      - 'asia-southeast1-docker.pkg.dev/asiaone-generative-ai/cloud-run-source-deploy/bim-dashboard:2d5a2a0'
+      - '.'
+images:
+  - 'asia-southeast1-docker.pkg.dev/asiaone-generative-ai/cloud-run-source-deploy/bim-dashboard:v3.3.0'
+  - 'asia-southeast1-docker.pkg.dev/asiaone-generative-ai/cloud-run-source-deploy/bim-dashboard:latest'
+  - 'asia-southeast1-docker.pkg.dev/asiaone-generative-ai/cloud-run-source-deploy/bim-dashboard:2d5a2a0'
+timeout: '1200s'
+options:
+  logging: CLOUD_LOGGING_ONLY
