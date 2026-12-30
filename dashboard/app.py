@@ -133,11 +133,12 @@ async def get_advertisers(
     search: str = "",
     industry: str = "All",
     publisher: str = "All",
+    limit: Optional[int] = None,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None
 ):
     try:
-        return await asyncio.to_thread(bq_service.get_advertisers_list, search, industry, publisher, 200, start_date, end_date)
+        return await asyncio.to_thread(bq_service.get_advertisers_list, search, industry, publisher, limit, start_date, end_date)
     except Exception as e:
         print(f"Error in /api/advertisers: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -587,8 +588,9 @@ async def get_competitors(request: Request):
         print(f"Error in /api/dashboard/competitors: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.api_route("/api/dashboard/advertiser-performance", methods=["GET", "POST"])
 @app.api_route("/api/dashboard/telegram-performance", methods=["GET", "POST"])
-async def get_telegram_performance(request: Request):
+async def get_advertiser_performance(request: Request):
     filters = {}
     if request.method == "POST":
         try:
@@ -600,9 +602,9 @@ async def get_telegram_performance(request: Request):
         filters = dict(request.query_params)
     filters = sanitize_filters(filters)
     try:
-        return await asyncio.to_thread(bq_service.get_telegram_performance_summary, filters)
+        return await asyncio.to_thread(bq_service.get_advertiser_performance, filters)
     except Exception as e:
-        print(f"Error in /api/dashboard/telegram-performance: {e}")
+        print(f"Error in /api/dashboard/advertiser-performance: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/dashboard/telegram-post/{post_id:path}")

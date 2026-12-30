@@ -820,22 +820,34 @@ class BigQueryDataService:
         job_config = bigquery.QueryJobConfig(query_parameters=base_params)
         row = list(self.client.query(kpi_sql, job_config=job_config).result())[0]
 
+        curr_content = row.curr_sponsored_content or 0
+        prev_content = row.prev_sponsored_content or 0
+        curr_packages = row.curr_sponsored_packages or 0
+        prev_packages = row.prev_sponsored_packages or 0
+        curr_sponsors = row.curr_unique_sponsors or 0
+        prev_sponsors = row.prev_unique_sponsors or 0
+        curr_website = row.curr_website_content or 0
+        prev_website = row.prev_website_content or 0
+        curr_telegram = row.curr_telegram_content or 0
+        prev_telegram = row.prev_telegram_content or 0
+
         def calc_pct(curr: int, prev: int) -> float:
             if not prev or prev == 0:
                 return 0.0
             return round(((curr - prev) / prev) * 100.0, 1)
 
-        curr_content = row.curr_sponsored_content or 0
-        prev_content = row.prev_sponsored_content or 0
-        content_pct = calc_pct(curr_content, prev_content)
-
-        curr_packages = row.curr_sponsored_packages or 0
-        prev_packages = row.prev_sponsored_packages or 0
-        packages_pct = calc_pct(curr_packages, prev_packages)
-
-        curr_sponsors = row.curr_unique_sponsors or 0
-        prev_sponsors = row.prev_unique_sponsors or 0
-        sponsors_pct = calc_pct(curr_sponsors, prev_sponsors)
+        if not (has_start and has_end):
+            content_pct = None
+            packages_pct = None
+            sponsors_pct = None
+            website_pct = None
+            telegram_pct = None
+        else:
+            content_pct = calc_pct(curr_content, prev_content)
+            packages_pct = calc_pct(curr_packages, prev_packages)
+            sponsors_pct = calc_pct(curr_sponsors, prev_sponsors)
+            website_pct = calc_pct(curr_website, prev_website)
+            telegram_pct = calc_pct(curr_telegram, prev_telegram)
 
         multi_count = row.multi_sponsor_count or 0
         multi_pct = round((multi_count / curr_sponsors) * 100.0, 1) if curr_sponsors > 0 else 0.0
@@ -848,11 +860,6 @@ class BigQueryDataService:
         inds_total = row.total_tracked_industries or 22
         inds_pct = round((inds_active / inds_total) * 100.0, 1) if inds_total > 0 else 0.0
 
-        curr_website = row.curr_website_content or 0
-        prev_website = row.prev_website_content or 0
-        curr_telegram = row.curr_telegram_content or 0
-        prev_telegram = row.prev_telegram_content or 0
-
         return {
             "platforms": {
                 "website": curr_website,
@@ -861,12 +868,12 @@ class BigQueryDataService:
             "website_content": {
                 "exact": curr_website,
                 "prev": prev_website,
-                "pct_change": calc_pct(curr_website, prev_website),
+                "pct_change": website_pct,
             },
             "telegram_content": {
                 "exact": curr_telegram,
                 "prev": prev_telegram,
-                "pct_change": calc_pct(curr_telegram, prev_telegram),
+                "pct_change": telegram_pct,
             },
             "sponsored_content": {
                 "exact": curr_content,
@@ -960,6 +967,8 @@ class BigQueryDataService:
             result.append({
                 "week_start": str(r.week_start),
                 "label": d_str,
+                "week_label": d_str,
+                "date_label": d_str,
                 "count": r.sponsored_content_count,
             })
         return result
@@ -2445,110 +2454,334 @@ class BigQueryDataService:
             }
 
     def get_telegram_performance_summary(self, filters: Dict[str, Any]) -> Dict[str, Any]:
-        """Performance widget summary: top sponsored Telegram posts ranked by available views."""
-        summary = self.get_telegram_engagement_summary(filters)
-        posts = summary.get("posts", [])
+        """Performance widget summary: delegating to accurate scoped advertiser performance telemetry."""
+        return self.get_advertiser_performance(filters)
 
-        def sort_key(p):
-            v = p.get("views")
-            r = p.get("reactions_count")
-            f = p.get("forwards")
-            v_val = v if v is not None else -1
-            r_val = r if r is not None else -1
-            f_val = f if f is not None else -1
-            return (v_val, r_val, f_val, p.get("published_date") or "")
+    def get_advertiser_performance(self, filters: Dict[str, Any]) -> Dict[str, Any]:
+        """Scoped advertiser & campaign performance joining sponsors with raw_ingestion.telegram_metrics."""
+        sponsor = (filters.get("sponsor") or filters.get("company") or "").strip()
+        sponsor_id = (filters.get("sponsor_id") or "").strip()
+        campaign_id = (filters.get("campaign_id") or "").strip()
+        platform = (filters.get("platform") or "all").strip().lower()
+        start_date = filters.get("start_date")
+        end_date = filters.get("end_date")
 
-        sorted_posts = sorted(posts, key=sort_key, reverse=True)
+        conds = [
+            "s.deleted_at IS NULL",
+            "LOWER(COALESCE(s.source_platform, '')) IN ('website', 'telegram')",
+            "COALESCE(s.review_status, '') != 'PENDING'"
+        ]
+        params = []
 
-        pub_map: Dict[str, Dict[str, Any]] = {}
-        for p in posts:
-            pub = p.get("publisher") or "Unknown"
-            if pub not in pub_map:
-                pub_map[pub] = {"publisher": pub, "posts": 0, "views": [], "reactions": [], "forwards": []}
-            pub_map[pub]["posts"] += 1
-            if p.get("views") is not None:
-                pub_map[pub]["views"].append(p["views"])
-            if p.get("reactions_count") is not None:
-                pub_map[pub]["reactions"].append(p["reactions_count"])
-            if p.get("forwards") is not None:
-                pub_map[pub]["forwards"].append(p["forwards"])
+        if sponsor_id:
+            conds.append("io.resolved_sponsor_id = @sid")
+            params.append(bigquery.ScalarQueryParameter("sid", "STRING", sponsor_id))
+        elif sponsor and sponsor.lower() != "all":
+            conds.append("LOWER(TRIM(COALESCE(NULLIF(TRIM(d.true_name), ''), io.normalized_sponsor, ''))) = LOWER(TRIM(@sp_name))")
+            params.append(bigquery.ScalarQueryParameter("sp_name", "STRING", sponsor))
+
+        if start_date:
+            conds.append("DATE(s.published_at, 'Asia/Singapore') >= @start_date")
+            params.append(bigquery.ScalarQueryParameter("start_date", "DATE", start_date))
+        if end_date:
+            conds.append("DATE(s.published_at, 'Asia/Singapore') <= @end_date")
+            params.append(bigquery.ScalarQueryParameter("end_date", "DATE", end_date))
+
+        if platform in ("website", "telegram"):
+            conds.append(f"LOWER(s.source_platform) = '{platform}'")
+
+        is_campaign_view = False
+        if campaign_id and campaign_id != "all":
+            is_campaign_view = True
+            if campaign_id.lower() == "standalone":
+                conds.append("(io.campaign_id IS NULL OR TRIM(io.campaign_id) = '')")
+            else:
+                conds.append("io.campaign_id = @cid")
+                params.append(bigquery.ScalarQueryParameter("cid", "STRING", campaign_id))
+
+        where_sql = " AND ".join(conds)
+
+        sql = f"""
+        WITH base_placements AS (
+            SELECT 
+                s.record_id,
+                CASE WHEN s.publisher = 'CNA TODAY' THEN 'CNA' WHEN s.publisher IN ('8days', '8Days', '8 Days') THEN '8days' ELSE s.publisher END AS publisher,
+                CASE WHEN LOWER(COALESCE(s.source_platform, '')) = 'telegram' THEN 'Telegram' ELSE 'Website' END AS platform,
+                s.title,
+                s.content_url,
+                DATE(s.published_at, 'Asia/Singapore') AS published_date,
+                s.published_at,
+                io.campaign_id,
+                io.package_id,
+                COALESCE(NULLIF(TRIM(d.true_name), ''), io.normalized_sponsor) AS sponsor_name,
+                io.resolved_sponsor_id,
+                COALESCE(NULLIF(TRIM(d.primary_industry), ''), io.final_industry) AS industry
+            FROM `{PROJECT_ID}.{DATASET_ID}.sponsors` s
+            LEFT JOIN UNNEST(s.classifications) io
+            LEFT JOIN `{PROJECT_ID}.{DATASET_ID}.dictionary` d ON io.resolved_sponsor_id = d.sponsor_id
+            WHERE {where_sql}
+        ),
+        placements_with_metrics AS (
+            SELECT 
+                p.*,
+                m.checkpoint,
+                m.captured_at,
+                m.views,
+                m.reactions,
+                m.forwards,
+                m.reaction_breakdown,
+                m.status AS metric_status
+            FROM base_placements p
+            LEFT JOIN `{PROJECT_ID}.raw_ingestion.telegram_metrics` m
+              ON p.platform = 'Telegram' AND (
+                m.post_id = p.record_id
+                OR m.post_id = CONCAT('tg_', LOWER(REPLACE(p.publisher, ' ', '')), '_', SPLIT(p.content_url, '/')[SAFE_OFFSET(ARRAY_LENGTH(SPLIT(p.content_url, '/')) - 1)])
+                OR p.content_url LIKE CONCAT('%/', CAST(m.message_id AS STRING))
+              )
+        )
+        SELECT * FROM placements_with_metrics
+        ORDER BY published_date DESC, captured_at ASC
+        """
+        job_config = bigquery.QueryJobConfig(query_parameters=params)
+        rows = [dict(r) for r in self.client.query(sql, job_config=job_config).result()]
+
+        if not rows:
+            return {
+                "sponsor": sponsor or "Unknown",
+                "sponsor_id": sponsor_id,
+                "industry": "General",
+                "is_campaign_view": is_campaign_view,
+                "total_placements": 0,
+                "publishers_summary": [],
+                "publisher_metrics": [],
+                "asiaone_positioning": {
+                    "is_client": False,
+                    "asiaone_placements": 0,
+                    "competitor_placements": 0,
+                    "total_placements": 0,
+                    "asiaone_share_pct": 0.0,
+                    "top_competitors": [],
+                    "sales_insight": "No placement observations found for current scope."
+                },
+                "campaign_details": None,
+                "emoji_breakdown": []
+            }
+
+        first = rows[0]
+        sponsor_name = first["sponsor_name"] or sponsor or "Unknown"
+        sponsor_id = first["resolved_sponsor_id"] or sponsor_id
+        industry = first["industry"] or "General"
+
+        placements_map = {}
+        for r in rows:
+            rid = r["record_id"]
+            if rid not in placements_map:
+                placements_map[rid] = {
+                    "record_id": rid,
+                    "publisher": r["publisher"],
+                    "platform": r["platform"],
+                    "title": r["title"] or "Untitled Content",
+                    "content_url": r["content_url"] or "#",
+                    "published_date": str(r["published_date"]) if r["published_date"] else "",
+                    "campaign_id": r["campaign_id"],
+                    "package_id": r["package_id"],
+                    "metrics": []
+                }
+            if r["checkpoint"]:
+                placements_map[rid]["metrics"].append({
+                    "checkpoint": r["checkpoint"],
+                    "captured_at": r["captured_at"].isoformat() if r["captured_at"] else None,
+                    "views": r["views"],
+                    "reactions": r["reactions"],
+                    "forwards": r["forwards"],
+                    "status": r["metric_status"],
+                    "reaction_breakdown": r["reaction_breakdown"]
+                })
+
+        distinct_placements = list(placements_map.values())
+        total_placements = len(distinct_placements)
+
+        pub_groups = {}
+        all_emojis = {}
+
+        for p in distinct_placements:
+            pub = p["publisher"]
+            if pub not in pub_groups:
+                pub_groups[pub] = {
+                    "publisher": pub,
+                    "placement_count": 0,
+                    "website_count": 0,
+                    "telegram_count": 0,
+                    "views_list": [],
+                    "reactions_list": [],
+                    "forwards_list": [],
+                    "emoji_counts": {}
+                }
+            pub_groups[pub]["placement_count"] += 1
+            if p["platform"] == "Telegram":
+                pub_groups[pub]["telegram_count"] += 1
+            else:
+                pub_groups[pub]["website_count"] += 1
+
+            metrics = p["metrics"]
+            if metrics:
+                sorted_m = sorted(metrics, key=lambda m: (
+                    1 if m["checkpoint"] == "48h" else (
+                        2 if m["checkpoint"] == "24h" else (
+                            3 if m["checkpoint"] == "8h" else (
+                                4 if m["checkpoint"] == "3h" else (
+                                    5 if m["checkpoint"] == "1h" else 6
+                                )
+                            )
+                        )
+                    ),
+                    m["captured_at"] or ""
+                ))
+                best = sorted_m[0]
+                if best["views"] is not None:
+                    pub_groups[pub]["views_list"].append(best["views"])
+                if best["reactions"] is not None:
+                    pub_groups[pub]["reactions_list"].append(best["reactions"])
+                if best["forwards"] is not None:
+                    pub_groups[pub]["forwards_list"].append(best["forwards"])
+
+                if best.get("reaction_breakdown"):
+                    for em in best["reaction_breakdown"]:
+                        emoji_char = em.get("emoji")
+                        cnt = em.get("count", 0)
+                        if emoji_char and cnt:
+                            pub_groups[pub]["emoji_counts"][emoji_char] = pub_groups[pub]["emoji_counts"].get(emoji_char, 0) + cnt
+                            all_emojis[emoji_char] = all_emojis.get(emoji_char, 0) + cnt
 
         publishers_summary = []
-        for pub, stats in pub_map.items():
+        for pub, data in pub_groups.items():
+            v_list = data["views_list"]
+            r_list = data["reactions_list"]
+            f_list = data["forwards_list"]
+            em_list = [{"emoji": k, "count": v} for k, v in sorted(data["emoji_counts"].items(), key=lambda x: x[1], reverse=True)]
+
             publishers_summary.append({
                 "publisher": pub,
-                "post_count": stats["posts"],
-                "avg_views": round(sum(stats["views"]) / len(stats["views"])) if stats["views"] else None,
-                "max_views": max(stats["views"]) if stats["views"] else None,
-                "avg_reactions": round(sum(stats["reactions"]) / len(stats["reactions"])) if stats["reactions"] else None,
-                "avg_forwards": round(sum(stats["forwards"]) / len(stats["forwards"])) if stats["forwards"] else None,
+                "placement_count": data["placement_count"],
+                "website_count": data["website_count"],
+                "telegram_count": data["telegram_count"],
+                "observed_posts": len(v_list),
+                "post_count": data["telegram_count"],
+                "avg_views": round(sum(v_list) / len(v_list)) if v_list else None,
+                "max_views": max(v_list) if v_list else None,
+                "avg_reactions": round(sum(r_list) / len(r_list)) if r_list else None,
+                "avg_forwards": round(sum(f_list) / len(f_list)) if f_list else None,
+                "reaction_breakdown": em_list
             })
-        publishers_summary.sort(key=lambda x: (x["avg_views"] or 0), reverse=True)
 
-        emojis = summary.get("emoji_breakdown", [])
-        if not emojis:
-            try:
-                emoji_sql = f"""
-                SELECT rb.emoji, SUM(rb.count) AS count
-                FROM `{PROJECT_ID}.raw_ingestion.telegram_metrics`,
-                UNNEST(reaction_breakdown) AS rb
-                WHERE rb.emoji IS NOT NULL AND rb.count > 0
-                GROUP BY rb.emoji
-                ORDER BY count DESC
-                LIMIT 10
-                """
-                emoji_rows = list(self.client.query(emoji_sql).result())
-                emojis = [{"emoji": r.emoji, "count": r.count} for r in emoji_rows]
-            except Exception as e:
-                logger.warning(f"Failed to query fallback telegram emojis: {e}")
+        publishers_summary.sort(key=lambda x: (x["placement_count"], x["avg_views"] or 0), reverse=True)
 
-        channel_emojis = {}
-        try:
-            ch_sql = f"""
-            SELECT
-                m.channel,
-                rb.emoji,
-                SUM(rb.count) AS count
-            FROM `{PROJECT_ID}.raw_ingestion.telegram_metrics` m,
-            UNNEST(m.reaction_breakdown) AS rb
-            WHERE rb.emoji IS NOT NULL AND rb.count > 0
-            GROUP BY m.channel, rb.emoji
-            ORDER BY count DESC
-            """
-            c_rows = list(self.client.query(ch_sql).result())
-            ch_map = {
-                "mothershipsg": "Mothership",
-                "TheStraitsTimes": "The Straits Times",
-                "thestraitstimes": "The Straits Times",
-                "BusinessTimes": "The Business Times",
-                "businesstimes": "The Business Times",
-                "biztimes": "The Business Times",
-                "caboradioradiocna": "CNA",
-                "cna": "CNA",
-                "mustsharenews": "MustShareNews",
-                "vulcanpost": "Vulcan Post",
-                "asiaonecom": "AsiaOne",
-                "eightdayssg": "8days",
-                "eight_days": "8days",
-                "ricemedia": "RICE Media",
+        ao_stat = pub_groups.get("AsiaOne", {})
+        ao_placements = ao_stat.get("placement_count", 0)
+        ao_share_pct = round((ao_placements / total_placements * 100), 1) if total_placements > 0 else 0.0
+        is_client = ao_placements > 0
+        competitor_placements = total_placements - ao_placements
+
+        top_competitors = [
+            {
+                "publisher": p["publisher"],
+                "placement_count": p["placement_count"],
+                "share_pct": round((p["placement_count"] / total_placements * 100), 1)
             }
-            for cr in c_rows:
-                pub_name = ch_map.get(cr.channel, cr.channel)
-                if pub_name not in channel_emojis:
-                    channel_emojis[pub_name] = {}
-                channel_emojis[pub_name][cr.emoji] = cr.count
-        except Exception as e:
-            logger.warning(f"Failed to query channel emojis: {e}")
+            for p in publishers_summary if p["publisher"] != "AsiaOne"
+        ]
+
+        if is_client:
+            insight = f"Active AsiaOne Partner: {ao_placements} placement{'s' if ao_placements != 1 else ''} ({ao_share_pct}% share). Competitor active on {len(top_competitors)} other publisher{'s' if len(top_competitors) != 1 else ''} ({competitor_placements} placements)."
+        else:
+            insight = f"High-Potential Sales Prospect: 0 placements on AsiaOne. Active with {len(top_competitors)} competitor publisher{'s' if len(top_competitors) != 1 else ''} across {competitor_placements} placements."
+
+        asiaone_positioning = {
+            "is_client": is_client,
+            "asiaone_placements": ao_placements,
+            "competitor_placements": competitor_placements,
+            "total_placements": total_placements,
+            "asiaone_share_pct": ao_share_pct,
+            "top_competitors": top_competitors,
+            "sales_insight": insight
+        }
+
+        campaign_details = None
+        if is_campaign_view:
+            cid = campaign_id
+            is_std = cid.lower() == "standalone"
+            is_pkg = any(bool(p["package_id"]) for p in distinct_placements)
+            camp_type = "standalone" if is_std else ("package" if is_pkg else "campaign")
+            
+            tg_placements = [p for p in distinct_placements if p["platform"] == "Telegram"]
+            has_checkpoints = False
+            checkpoint_curves = []
+            baseline_snapshots = []
+            
+            for tp in tg_placements:
+                m_list = tp["metrics"]
+                cps = {m["checkpoint"]: m for m in m_list}
+                discrete_cps = [c for c in ["1h", "3h", "8h", "24h", "48h"] if c in cps and cps[c]["views"] is not None]
+                if len(discrete_cps) >= 1:
+                    has_checkpoints = True
+                    checkpoint_curves.append({
+                        "post_title": tp["title"],
+                        "content_url": tp["content_url"],
+                        "publisher": tp["publisher"],
+                        "points": [
+                            {
+                                "checkpoint": cp_key,
+                                "views": cps[cp_key]["views"] if cp_key in cps else None,
+                                "reactions": cps[cp_key]["reactions"] if cp_key in cps else None,
+                                "forwards": cps[cp_key]["forwards"] if cp_key in cps else None,
+                                "status": cps[cp_key]["status"] if cp_key in cps else "unobserved"
+                            }
+                            for cp_key in ["1h", "3h", "8h", "24h", "48h"]
+                        ]
+                    })
+                elif "baseline" in cps and cps["baseline"]["views"] is not None:
+                    b = cps["baseline"]
+                    baseline_snapshots.append({
+                        "post_title": tp["title"],
+                        "content_url": tp["content_url"],
+                        "publisher": tp["publisher"],
+                        "views": b["views"],
+                        "reactions": b["reactions"],
+                        "forwards": b["forwards"],
+                        "captured_at": b["captured_at"]
+                    })
+
+            start_dates = [p["published_date"] for p in distinct_placements if p["published_date"]]
+            end_dates = [p["published_date"] for p in distinct_placements if p["published_date"]]
+
+            campaign_details = {
+                "campaign_id": cid,
+                "campaign_type": camp_type,
+                "sample_title": distinct_placements[0]["title"] if distinct_placements else "Campaign",
+                "start_date": min(start_dates) if start_dates else "",
+                "end_date": max(end_dates) if end_dates else "",
+                "placement_count": total_placements,
+                "placements": distinct_placements,
+                "has_checkpoints": has_checkpoints,
+                "checkpoint_curves": checkpoint_curves,
+                "has_baseline": len(baseline_snapshots) > 0,
+                "baseline_snapshots": baseline_snapshots,
+                "engagement_unavailable": len(tg_placements) == 0 or (not has_checkpoints and len(baseline_snapshots) == 0)
+            }
+
+        emoji_breakdown = [{"emoji": k, "count": v} for k, v in sorted(all_emojis.items(), key=lambda x: x[1], reverse=True)]
 
         return {
-            "total_posts": summary.get("total_posts", 0),
-            "total_views": summary.get("total_views"),
-            "total_reactions": summary.get("total_reactions"),
-            "total_forwards": summary.get("total_forwards"),
-            "emoji_breakdown": emojis,
-            "channel_emojis": channel_emojis,
-            "top_posts": sorted_posts[:25],
+            "sponsor": sponsor_name,
+            "sponsor_id": sponsor_id,
+            "industry": industry,
+            "is_campaign_view": is_campaign_view,
+            "total_placements": total_placements,
+            "publishers_summary": publishers_summary,
             "publisher_metrics": publishers_summary,
+            "asiaone_positioning": asiaone_positioning,
+            "campaign_details": campaign_details,
+            "emoji_breakdown": emoji_breakdown
         }
 
     def get_telegram_post_detail(self, post_identifier: str) -> Dict[str, Any]:
@@ -6381,35 +6614,66 @@ class BigQueryDataService:
         }
 
     def get_advertiser_campaigns(self, sponsor: str) -> List[Dict[str, Any]]:
-        """Fetch distinct campaigns and placement flights for a given sponsor."""
+        """Fetch distinct campaigns, packages, and standalone flights for a given sponsor."""
         sql = f"""
-        WITH raw_camps AS (
+        WITH raw_placements AS (
             SELECT 
-                record_id,
-                COALESCE(campaign_id, title, record_id) AS campaign_key,
+                s.record_id,
+                s.publisher,
+                s.source_platform,
+                DATE(s.published_at, 'Asia/Singapore') AS published_date,
+                s.title,
+                s.content_url,
+                io.campaign_id,
+                io.package_id,
+                COALESCE(NULLIF(TRIM(d.true_name), ''), io.normalized_sponsor) AS sponsor_name,
+                io.resolved_sponsor_id
+            FROM `{PROJECT_ID}.{DATASET_ID}.sponsors` s
+            LEFT JOIN UNNEST(s.classifications) io
+            LEFT JOIN `{PROJECT_ID}.{DATASET_ID}.dictionary` d ON io.resolved_sponsor_id = d.sponsor_id
+            WHERE s.deleted_at IS NULL
+              AND LOWER(COALESCE(s.source_platform, '')) IN ('website', 'telegram')
+              AND COALESCE(s.review_status, '') != 'PENDING'
+              AND (
+                LOWER(TRIM(COALESCE(d.true_name, io.normalized_sponsor, ''))) = LOWER(TRIM(@sponsor))
+                OR io.resolved_sponsor_id = @sponsor
+              )
+        ),
+        campaign_groups AS (
+            SELECT
+                campaign_id AS campaign_key,
                 campaign_id,
-                package_id,
-                publisher,
-                dashboard_platform,
-                published_date,
-                title
-            FROM {VIEW_NAME}
-            WHERE LOWER(TRIM(normalized_sponsor)) = LOWER(TRIM(@sponsor))
-               OR LOWER(TRIM(sponsors_raw[SAFE_OFFSET(0)])) = LOWER(TRIM(@sponsor))
+                MAX(package_id) AS package_id,
+                COUNT(DISTINCT record_id) AS placement_count,
+                COUNT(DISTINCT publisher) AS publisher_count,
+                STRING_AGG(DISTINCT publisher, ', ' ORDER BY publisher) AS publishers,
+                STRING_AGG(DISTINCT CASE WHEN LOWER(source_platform) = 'telegram' THEN 'Telegram' ELSE 'Website' END, ', ') AS platforms,
+                MIN(published_date) AS start_date,
+                MAX(published_date) AS end_date,
+                ANY_VALUE(title) AS sample_title
+            FROM raw_placements
+            WHERE campaign_id IS NOT NULL AND TRIM(campaign_id) != ''
+            GROUP BY campaign_id
+            
+            UNION ALL
+            
+            SELECT
+                'standalone' AS campaign_key,
+                'standalone' AS campaign_id,
+                CAST(NULL AS STRING) AS package_id,
+                COUNT(DISTINCT record_id) AS placement_count,
+                COUNT(DISTINCT publisher) AS publisher_count,
+                STRING_AGG(DISTINCT publisher, ', ' ORDER BY publisher) AS publishers,
+                STRING_AGG(DISTINCT CASE WHEN LOWER(source_platform) = 'telegram' THEN 'Telegram' ELSE 'Website' END, ', ') AS platforms,
+                MIN(published_date) AS start_date,
+                MAX(published_date) AS end_date,
+                ANY_VALUE(title) AS sample_title
+            FROM raw_placements
+            WHERE campaign_id IS NULL OR TRIM(campaign_id) = ''
+            HAVING COUNT(DISTINCT record_id) > 0
         )
-        SELECT 
-            campaign_key,
-            ANY_VALUE(campaign_id) AS campaign_id,
-            ANY_VALUE(package_id) AS package_id,
-            COUNT(DISTINCT record_id) AS placement_count,
-            COUNT(DISTINCT publisher) AS publisher_count,
-            STRING_AGG(DISTINCT publisher, ', ' ORDER BY publisher) AS publishers,
-            MIN(published_date) AS start_date,
-            MAX(published_date) AS end_date,
-            MAX(title) AS sample_title
-        FROM raw_camps
-        GROUP BY campaign_key
-        ORDER BY placement_count DESC, end_date DESC
+        SELECT * FROM campaign_groups
+        ORDER BY CASE WHEN campaign_id = 'standalone' THEN 2 ELSE 1 END, placement_count DESC, end_date DESC
         """
         job_config = bigquery.QueryJobConfig(
             query_parameters=[bigquery.ScalarQueryParameter("sponsor", "STRING", sponsor)]
@@ -6417,20 +6681,25 @@ class BigQueryDataService:
         rows = list(self.client.query(sql, job_config=job_config).result())
         out = []
         for r in rows:
+            is_pkg = bool(r["package_id"])
+            is_std = (r["campaign_id"] == "standalone")
+            camp_type = "standalone" if is_std else ("package" if is_pkg else "campaign")
             out.append({
                 "campaign_key": r["campaign_key"],
                 "campaign_id": r["campaign_id"],
                 "package_id": r["package_id"],
+                "campaign_type": camp_type,
                 "placement_count": r["placement_count"] or 0,
                 "publisher_count": r["publisher_count"] or 0,
                 "publishers": r["publishers"] or "",
+                "platforms": r["platforms"] or "",
                 "start_date": r["start_date"].strftime("%Y-%m-%d") if r["start_date"] else None,
                 "end_date": r["end_date"].strftime("%Y-%m-%d") if r["end_date"] else None,
-                "sample_title": r["sample_title"] or "Sponsored Campaign Flight"
+                "sample_title": r["sample_title"] or ("Standalone Placements" if is_std else "Sponsored Campaign Flight")
             })
         return out
 
-    def get_advertisers_list(self, search: str = "", industry: str = "All", publisher: str = "All", limit: int = 200, start_date: Optional[str] = None, end_date: Optional[str] = None) -> List[Dict[str, Any]]:
+    def get_advertisers_list(self, search: str = "", industry: str = "All", publisher: str = "All", limit: Optional[int] = None, start_date: Optional[str] = None, end_date: Optional[str] = None) -> List[Dict[str, Any]]:
         """Fetch list of distinct advertisers with placement counts, publisher usage, and platform breakdown."""
         where_conds = [
             "s.deleted_at IS NULL",
@@ -6455,6 +6724,11 @@ class BigQueryDataService:
             where_conds.append("(LOWER(COALESCE(s.normalized_sponsor, s.sponsors_raw[SAFE_OFFSET(0)])) LIKE @q OR LOWER(s.final_industry) LIKE @q)")
             params.append(bigquery.ScalarQueryParameter("q", "STRING", q))
         
+        limit_clause = ""
+        if limit is not None:
+            limit_clause = "LIMIT @limit"
+            params.append(bigquery.ScalarQueryParameter("limit", "INT64", limit))
+
         where_sql = " AND ".join(where_conds)
         sql = f"""
         SELECT 
@@ -6468,19 +6742,22 @@ class BigQueryDataService:
             COUNT(DISTINCT IF(LOWER(COALESCE(s.source_platform, '')) = 'facebook', s.record_id, NULL)) AS facebook_count,
             COUNT(DISTINCT IF(LOWER(COALESCE(s.source_platform, '')) = 'instagram', s.record_id, NULL)) AS instagram_count,
             COUNT(DISTINCT IF(LOWER(COALESCE(s.source_platform, '')) = 'tiktok', s.record_id, NULL)) AS tiktok_count,
+            COUNT(DISTINCT IF(LOWER(s.publisher) = 'asiaone', s.record_id, NULL)) AS asiaone_count,
+            COUNT(DISTINCT IF(LOWER(s.publisher) != 'asiaone', s.record_id, NULL)) AS other_media_count,
             MIN(s.published_at) AS first_seen,
             MAX(s.published_at) AS last_seen
         FROM {VIEW_NAME} s
         WHERE {where_sql}
         GROUP BY 1
         ORDER BY placement_count DESC, last_seen DESC
-        LIMIT @limit
+        {limit_clause}
         """
-        params.append(bigquery.ScalarQueryParameter("limit", "INT64", limit))
         job_config = bigquery.QueryJobConfig(query_parameters=params)
         rows = list(self.client.query(sql, job_config=job_config).result())
         out = []
         for r in rows:
+            ao_cnt = r["asiaone_count"] or 0
+            other_cnt = r["other_media_count"] or 0
             out.append({
                 "sponsor": r["sponsor"] or "Unknown",
                 "industry": r["industry"] or "Unclassified",
@@ -6492,6 +6769,10 @@ class BigQueryDataService:
                 "facebook_count": r["facebook_count"] or 0,
                 "instagram_count": r["instagram_count"] or 0,
                 "tiktok_count": r["tiktok_count"] or 0,
+                "asiaone_count": ao_cnt,
+                "other_media_count": other_cnt,
+                "is_prospect": (ao_cnt == 0 and other_cnt > 0),
+                "is_asiaone_client": (ao_cnt > 0),
                 "first_seen": r["first_seen"].strftime("%Y-%m-%d") if r["first_seen"] else None,
                 "last_seen": r["last_seen"].strftime("%Y-%m-%d") if r["last_seen"] else None
             })

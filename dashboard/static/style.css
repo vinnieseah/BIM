@@ -7814,3 +7814,277 @@ input[type="submit"]:active:not(:disabled),
   background-color: rgba(10, 132, 255, 0.25);
   color: #0a84ff;
 }
+
+
+/* ==========================================================================
+   BIM v3.3.0 SALES DASHBOARD UX REFACTOR POLISH
+   Apple-inspired Badges, Publisher Comparison, Checkpoints & Positioning
+   ========================================================================== */
+
+/* Relationship Status Badges */
+.badge-relationship {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+.badge-partner {
+  background: rgba(52, 199, 89, 0.12);
+  color: #248a3d;
+  border: 1px solid rgba(52, 199, 89, 0.25);
+}
+
+.badge-prospect {
+  background: rgba(255, 149, 0, 0.12);
+  color: #c96800;
+  border: 1px solid rgba(255, 149, 0, 0.25);
+}
+
+/* Horizontal Publisher Comparison */
+.pub-comp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.pub-comp-row {
+  display: grid;
+  grid-template-columns: 140px minmax(80px, 1fr) 140px;
+  align-items: center;
+  gap: 12px;
+}
+
+.pub-comp-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1d1d1f;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pub-comp-bar-wrapper {
+  position: relative;
+  height: 8px;
+  background: #f2f2f7;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.pub-comp-bar {
+  height: 100%;
+  border-radius: 4px;
+  transition: width 300ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.pub-comp-metrics {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #636366;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pub-comp-metrics strong {
+  color: #1d1d1f;
+  font-weight: 600;
+}
+
+.pub-comp-ao .pub-comp-info span {
+  color: #FF5A1F;
+}
+
+/* Campaign Checkpoint Curves & Flights */
+.campaign-flight-card {
+  background: #fafafc;
+  border: 1px solid #e5e5ea;
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.flight-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: #8e8e93;
+}
+
+.flight-checkpoints {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.cp-node {
+  background: #ffffff;
+  border: 1px solid #e1e1e6;
+  border-radius: 8px;
+  padding: 8px 6px;
+  text-align: center;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.02);
+}
+
+.cp-node .cp-time {
+  font-size: 10.5px;
+  color: #8e8e93;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.cp-node .cp-views {
+  font-size: 14px;
+  font-weight: 700;
+  color: #1d1d1f;
+  margin-top: 2px;
+}
+
+/* AsiaOne Positioning Card */
+.pos-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.pos-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pos-hero-val {
+  font-size: 40px;
+  font-weight: 750;
+  color: #ffffff !important;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.pos-hero-lbl {
+  font-size: 12px;
+  color: #a1a1a6 !important;
+}
+
+.pos-insight {
+  background: rgba(255, 255, 255, 0.08);
+  border-left: 3px solid #FF5A1F;
+  border-radius: 4px 8px 8px 4px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #e5e5ea !important;
+}
+
+.pos-competitors {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 2px;
+}
+
+.pos-comp-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: #dedee4 !important;
+}
+
+.pos-comp-bar {
+  height: 4px;
+  background: #48484d;
+  border-radius: 2px;
+  overflow: hidden;
+  margin-top: 3px;
+}
+
+.pos-comp-fill {
+  height: 100%;
+  background: #FF5A1F;
+  border-radius: 2px;
+}
+
+/* Compact Reaction Pills */
+.emoji-pill-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.emoji-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #f2f2f7;
+  border: 1px solid #e5e5ea;
+  border-radius: 16px;
+  padding: 5px 12px;
+  font-size: 12.5px;
+  color: #1d1d1f;
+}
+
+.emoji-pill .emoji-sym {
+  font-size: 15px;
+}
+
+.emoji-pill .emoji-val {
+  font-weight: 700;
+  color: #1d1d1f;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Interactive Heatmap Matrix Cells */
+.cell-interactive {
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.cell-interactive:hover {
+  outline: 2px solid #FF5A1F;
+  outline-offset: -2px;
+  z-index: 2;
+  position: relative;
+}
+
+/* Responsive Adjustments */
+@media (max-width: 768px) {
+  .pub-comp-row {
+    grid-template-columns: 110px 1fr 100px;
+    gap: 8px;
+  }
+  .flight-checkpoints {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+@media (max-width: 480px) {
+  .pub-comp-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .pub-comp-metrics {
+    justify-content: flex-start;
+  }
+  .flight-checkpoints {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}

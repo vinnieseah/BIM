@@ -1,5 +1,6 @@
 // BIM — Final Apple-Inspired Widget Dashboard Application
 // Connects prototype widgets directly to live BigQuery serving tables and API endpoints
+// Scoped advertiser performance & genuine autonomous telemetry
 
 (function () {
   'use strict';
@@ -29,37 +30,12 @@
     '#9b8453'  // RICE
   ];
 
-  const PUB_DASHES = [
-    '',              // AsiaOne (Solid)
-    '7 4',           // Mothership
-    '2 4',           // CNA
-    '10 4 2 4',      // ST
-    '4 3',           // BT
-    '11 5',          // MustShareNews
-    '3 2 1 2',       // 8days
-    '8 2 2 2',       // Vulcan
-    '2 5'            // RICE
-  ];
-
-  // Metric Labels & Platform Metric Support
   const METRIC_LABELS = {
     views: 'Views',
     reactions: 'Reactions',
     forwards: 'Forwards',
-    likes: 'Likes',
-    shares: 'Shares',
-    comments: 'Comments',
-    saves: 'Saves'
+    placements: 'Placements'
   };
-
-  const PLATFORM_METRICS = {
-    telegram: ['views', 'reactions', 'forwards', 'comments'],
-    instagram: ['views', 'likes', 'comments'],
-    tiktok: ['views', 'likes', 'shares', 'comments', 'saves'],
-    facebook: ['views', 'reactions', 'shares', 'comments']
-  };
-
-  const CHECKPOINTS = [1, 3, 8, 24, 48];
 
   // State Management
   const state = {
@@ -79,9 +55,9 @@
     filter: 'all', // 'all' | 'prospects' | 'asiaone'
     searchQuery: '',
     expandedAds: false,
-    platform: 'telegram',
-    metric: 'views',
-    telegramData: null,
+    platform: 'all', // 'all' | 'website' | 'telegram'
+    perfMetric: 'placements', // 'placements' | 'views' | 'reactions' | 'forwards'
+    advertiserPerfData: null,
     crossType: 'industry',
     crossIndex: 0,
     explorerPage: 1,
@@ -104,8 +80,7 @@
     const s = formatDate(startStr);
     const e = formatDate(endStr);
     let suffix = 'Singapore';
-    if (p === '4w') suffix = 'Latest 4 Complete Weeks · Singapore';
-    else if (p === '7d') suffix = 'Latest 7 Days · Singapore';
+    if (p === '7d') suffix = 'Latest 7 Days · Singapore';
     else if (p === '30d') suffix = 'Latest 30 Days · Singapore';
     else if (p === 'ytd') suffix = '2026 Year-to-Date · Singapore';
     else suffix = 'Custom Date Range · Singapore';
@@ -132,10 +107,6 @@
       const start = new Date(refDate);
       start.setDate(start.getDate() - 29);
       return { start: toISO(start), end: toISO(refDate) };
-    } else if (preset === '4w') {
-      const start = new Date(refDate);
-      start.setDate(start.getDate() - 27);
-      return { start: toISO(start), end: toISO(refDate) };
     } else if (preset === 'ytd') {
       const start = new Date(refDate.getFullYear(), 0, 1);
       return { start: toISO(start), end: toISO(refDate) };
@@ -147,6 +118,7 @@
   const $ = id => document.getElementById(id);
 
   function compactNum(v) {
+    if (v == null || isNaN(v)) return '—';
     if (v >= 1000000) return (Math.round(v / 100000) / 10) + 'M';
     if (v >= 1000) return (Math.round(v / 100) / 10) + 'K';
     return String(v);
@@ -176,6 +148,10 @@
     return dStr;
   }
 
+  // ==========================================
+  // SECTION A: MARKET OVERVIEW
+  // ==========================================
+
   // 1. Fetch Live Summary & Weekly Trend
   async function loadSummary() {
     try {
@@ -191,19 +167,26 @@
 
       // Update Hero Metrics
       const currContent = sumRes.sponsored_content ? sumRes.sponsored_content.exact : (sumRes.total_sponsored_content || 0);
-      const pctChange = sumRes.sponsored_content ? (sumRes.sponsored_content.pct_change >= 0 ? `+${sumRes.sponsored_content.pct_change}%` : `${sumRes.sponsored_content.pct_change}%`) : (sumRes.delta_sponsored_content || '0%');
+      const isAllTime = state.datePreset === 'all' || !sumRes.sponsored_content || sumRes.sponsored_content.pct_change == null;
       const compLabel = (sumRes.sponsored_content && sumRes.sponsored_content.comparison_label) || 'all-time total';
       const uniqSponsors = sumRes.unique_sponsors ? (sumRes.unique_sponsors.exact || sumRes.unique_sponsors) : 0;
       const multiPub = sumRes.multi_publisher_sponsors ? (sumRes.multi_publisher_sponsors.exact || sumRes.multi_publisher_sponsors) : 0;
       const totalPkgs = sumRes.sponsored_packages ? (sumRes.sponsored_packages.exact || 0) : 0;
 
-      $('hero-content-val').textContent = currContent;
-      $('hero-content-delta').innerHTML = `${pctChange} <span class="muted">${compLabel}</span>`;
+      $('hero-content-val').textContent = Number(currContent).toLocaleString();
+
+      if (isAllTime) {
+        $('hero-content-delta').innerHTML = `<span class="muted">${compLabel}</span>`;
+      } else {
+        const pctChange = sumRes.sponsored_content.pct_change >= 0 ? `+${sumRes.sponsored_content.pct_change}%` : `${sumRes.sponsored_content.pct_change}%`;
+        $('hero-content-delta').innerHTML = `<strong>${pctChange}</strong> <span class="muted">${compLabel}</span>`;
+      }
+
       $('kpi-adv-val').textContent = uniqSponsors;
       $('kpi-adv-sub').textContent = `Advertisers · ${multiPub} multi-publisher`;
       $('kpi-pkg-val').textContent = totalPkgs;
 
-      // Render 4-Week Bar Chart
+      // Render 4-Week Bar Chart with actual date labels
       renderWeeklyBars(trendRes);
     } catch (e) {
       console.error('Error loading summary:', e);
@@ -221,12 +204,12 @@
     container.innerHTML = weeks.map((w, idx) => {
       const isLatest = idx === weeks.length - 1;
       const heightPx = Math.max(16, Math.round(((w.count || 0) / maxVal) * 96));
-      const label = w.week_label ? w.week_label.split(' - ')[0] : `W${idx + 1}`;
+      const label = w.week_label || w.label || w.date_label || `W${idx + 1}`;
       return `
         <div class="week">
           <strong>${w.count || 0}</strong>
-          <i style="height:${heightPx}px;${isLatest ? 'background:#ed692f;' : ''}"></i>
-          <span>${label}</span>
+          <i style="height:${heightPx}px;${isLatest ? 'background:#FF5A1F;' : ''}"></i>
+          <span>${escapeHtml(label)}</span>
         </div>
       `;
     }).join('');
@@ -300,6 +283,10 @@
     }
   }
 
+  // ==========================================
+  // SECTION B: ADVERTISER INTELLIGENCE
+  // ==========================================
+
   // 3. Fetch Advertisers Intelligence
   async function loadAdvertisers() {
     try {
@@ -324,16 +311,21 @@
         ad.pubList = pubList;
         ad.pubIndices = pubList.map(p => PUBLISHERS.indexOf(p)).filter(i => i >= 0);
         if (!ad.pubIndices.length) {
-          // If no specific publisher listed, default to first observed or Mothership
-          ad.pubIndices = [1];
+          ad.pubIndices = [1]; // Default Mothership
         }
-        ad.isProspect = !pubList.includes('AsiaOne');
-        ad.hasAsiaOne = pubList.includes('AsiaOne');
+        ad.isProspect = ad.is_prospect !== undefined ? ad.is_prospect : !pubList.includes('AsiaOne');
+        ad.hasAsiaOne = ad.is_asiaone_client !== undefined ? ad.is_asiaone_client : pubList.includes('AsiaOne');
       });
 
-      // Default selected advertiser: GXS Bank or Grab or first with multiple publishers
-      const defaultAd = state.advertisers.find(a => a.sponsor_name === 'GXS Bank') ||
-                        state.advertisers.find(a => a.sponsor_name === 'Grab') ||
+      // Update Directory Count Label
+      const countLabel = $('adv-dir-count-label');
+      if (countLabel) {
+        countLabel.textContent = `${state.advertisers.length} advertisers tracked`;
+      }
+
+      // Default selected advertiser: Grab or GXS Bank or first with multiple publishers
+      const defaultAd = state.advertisers.find(a => a.sponsor_name === 'Grab') ||
+                        state.advertisers.find(a => a.sponsor_name === 'GXS Bank') ||
                         state.advertisers[0];
       if (defaultAd) {
         selectAdvertiser(defaultAd);
@@ -354,19 +346,29 @@
     const count = ad.unique_publishers || ad.pubIndices.length || 1;
     $('bpw-profile').textContent = `${ad.primary_industry || 'General'} · ${count} publisher${count === 1 ? '' : 's'}`;
 
+    // Relationship Badge
+    const badge = $('bpw-relationship-badge');
+    if (badge) {
+      if (ad.hasAsiaOne || ad.is_asiaone_client) {
+        badge.textContent = 'Active AsiaOne Partner';
+        badge.className = 'badge-relationship badge-partner';
+      } else {
+        badge.textContent = 'Competitor Only (Sales Prospect)';
+        badge.className = 'badge-relationship badge-prospect';
+      }
+    }
+
     // Load dynamic campaigns for this advertiser
     loadAdvertiserCampaigns(ad.sponsor_name);
 
     // Update recent content for selected advertiser
     updateRecentContentForAdvertiser(ad.sponsor_name);
-
-    updatePerformanceWidgets();
   }
 
   async function loadAdvertiserCampaigns(sponsorName) {
     const select = $('bpw-campaign');
     if (!select) return;
-    select.innerHTML = '<option value="all">Loading campaigns...</option>';
+    select.innerHTML = '<option value="all">Loading flights...</option>';
     try {
       const res = await fetch(`/api/advertisers/${encodeURIComponent(sponsorName)}/campaigns`);
       const camps = await res.json();
@@ -375,19 +377,24 @@
 
       let totalPlacements = 0;
       state.campaigns.forEach(c => { totalPlacements += (c.placement_count || 1); });
+      if (!totalPlacements && state.selectedAd) {
+        totalPlacements = state.selectedAd.total_content || 0;
+      }
 
-      let opts = `<option value="all" selected>All Campaigns (${totalPlacements || state.selectedAd?.total_content || ''} placements)</option>`;
-      state.campaigns.forEach((c, idx) => {
-        const isCamp = Boolean(c.campaign_id);
-        const titleSnippet = (c.sample_title || 'Flight').slice(0, 32);
-        const label = `${isCamp ? 'Campaign: ' : 'Flight: '}${titleSnippet}... (${c.placement_count})`;
-        opts += `<option value="${idx}">${label}</option>`;
+      let opts = `<option value="all" selected>All Placements (${totalPlacements})</option>`;
+      state.campaigns.forEach((c) => {
+        const type = c.campaign_type === 'package' ? '[Package]' : (c.campaign_type === 'standalone' ? '[Standalone]' : '[Campaign]');
+        const snippet = (c.sample_title || 'Flight').slice(0, 28);
+        const label = `${type} ${snippet}… (${c.placement_count} posts · ${c.publishers})`;
+        opts += `<option value="${c.campaign_id}">${label}</option>`;
       });
       select.innerHTML = opts;
     } catch (e) {
       console.warn('Failed to load campaigns:', e);
-      select.innerHTML = '<option value="all" selected>All Campaigns</option>';
+      select.innerHTML = '<option value="all" selected>All Placements</option>';
     }
+
+    updatePerformanceWidgets();
   }
 
   function renderAdvertiserTable() {
@@ -406,7 +413,7 @@
     const displayList = state.expandedAds ? filtered : filtered.slice(0, 5);
 
     if (!displayList.length) {
-      container.innerHTML = '<div class="empty" style="padding:24px 0;text-align:center;color:#888;">No matching advertisers</div>';
+      container.innerHTML = '<div class="empty" style="padding:24px 0;text-align:center;color:#888;">No matching advertisers found</div>';
       $('bpw-more').hidden = true;
       return;
     }
@@ -433,30 +440,31 @@
     $('bpw-more').textContent = state.expandedAds ? 'Show fewer' : `Show all ${filtered.length} advertisers`;
   }
 
-  // 4. Performance & Checkpoint Graphs (Strict BigQuery Telemetry)
-  async function fetchTelegramPerformance() {
-    if (state.telegramData) return state.telegramData;
-    try {
-      const res = await fetch('/api/dashboard/telegram-performance');
-      const data = await res.json();
-      state.telegramData = data;
-      return data;
-    } catch (e) {
-      console.warn('Failed to fetch telegram performance:', e);
-      return null;
-    }
-  }
+  // 4. Scoped Advertiser Performance & Telemetry (No Data Leak)
+  async function fetchAdvertiserPerformance() {
+    if (!state.selectedAd) return null;
+    const sponsor = state.selectedAd.sponsor_name;
+    const campaignId = state.selectedCampaign || 'all';
+    const platform = state.platform || 'all';
 
-  async function fetchSocialPerformance(platform) {
-    if (!state.socialData) state.socialData = {};
-    if (state.socialData[platform]) return state.socialData[platform];
+    const p = new URLSearchParams();
+    p.set('sponsor', sponsor);
+    if (campaignId && campaignId !== 'all') {
+      p.set('campaign_id', campaignId);
+    }
+    if (platform && platform !== 'all') {
+      p.set('platform', platform);
+    }
+    if (state.startDate) p.set('start_date', state.startDate);
+    if (state.endDate) p.set('end_date', state.endDate);
+
     try {
-      const res = await fetch(`/api/dashboard/social-performance?platform=${encodeURIComponent(platform)}`);
+      const res = await fetch(`/api/dashboard/advertiser-performance?${p.toString()}`);
       const data = await res.json();
-      state.socialData[platform] = data;
+      state.advertiserPerfData = data;
       return data;
     } catch (e) {
-      console.warn('Failed to fetch social performance:', e);
+      console.warn('Failed to fetch advertiser performance:', e);
       return null;
     }
   }
@@ -464,200 +472,132 @@
   async function updatePerformanceWidgets() {
     if (!state.selectedAd) return;
 
-    const platform = state.platform;
-    const isSocial = (platform === 'instagram' || platform === 'tiktok' || platform === 'facebook');
-    const isWebsite = (platform === 'website');
+    const perfData = await fetchAdvertiserPerformance();
+    if (!perfData) return;
 
-    // 1. Metric Segment Buttons & Subtitles
-    if (isSocial) {
-      const platName = platform.charAt(0).toUpperCase() + platform.slice(1);
-      const availableMetrics = PLATFORM_METRICS[platform] || ['views', 'likes', 'comments'];
-      if (!availableMetrics.includes(state.metric)) {
-        state.metric = availableMetrics[0];
+    const isCampaign = state.selectedCampaign && state.selectedCampaign !== 'all';
+    const pubsSummary = perfData.publishers_summary || [];
+
+    // Sync activePubs if needed
+    const presentPubIndices = pubsSummary.map(p => PUBLISHERS.indexOf(p.publisher)).filter(i => i >= 0);
+    if (presentPubIndices.length > 0 && isCampaign) {
+      state.activePubs = new Set(presentPubIndices);
+    }
+
+    // 1. Publisher Pill Toggles
+    const pubToggleContainer = $('bpw-publishers');
+    if (pubToggleContainer) {
+      if (presentPubIndices.length > 0) {
+        pubToggleContainer.style.display = 'flex';
+        pubToggleContainer.innerHTML = presentPubIndices.map(i => `
+          <button class="cursor-interaction" data-pub-idx="${i}" aria-pressed="${state.activePubs.has(i)}">
+            <i class="swatch" style="border-color:${PUB_COLORS[i]};border-top-style:${i === 0 ? 'solid' : 'dashed'}"></i>
+            ${PUBLISHERS[i]}
+          </button>
+        `).join('');
+      } else {
+        pubToggleContainer.style.display = 'none';
       }
-
-      $('bpw-metrics').innerHTML = availableMetrics.map(m => `
-        <button class="cursor-interaction" data-metric="${m}" aria-pressed="${state.metric === m}">
-          ${METRIC_LABELS[m] || m}
-        </button>
-      `).join('');
-
-      $('bpw-publishers').innerHTML = state.selectedAd.pubIndices.map(i => `
-        <button class="cursor-interaction" data-pub-idx="${i}" aria-pressed="${state.activePubs.has(i)}">
-          <i class="swatch" style="border-color:${PUB_COLORS[i]};border-top-style:${i === 0 ? 'solid' : 'dashed'}"></i>
-          ${PUBLISHERS[i]}
-        </button>
-      `).join('');
-
-      $('bpw-summary-label').textContent = `${platName} · ${METRIC_LABELS[state.metric] || 'Views'} Observations`;
-      $('bpw-chart-subtitle').textContent = `Strict telemetry from raw_ingestion.social_metrics (${platName})`;
-
-      const socData = await fetchSocialPerformance(platform);
-      renderSocialChartAndSnapshot(socData, platform);
-      renderSocialBreakdown(socData, platform);
-      return;
     }
 
-    if (isWebsite) {
-      $('bpw-metrics').innerHTML = `
-        <button class="cursor-interaction" aria-pressed="true">Placements</button>
-        <button class="cursor-interaction" aria-pressed="false">Disclosure</button>
-        <button class="cursor-interaction" aria-pressed="false">Campaigns</button>
-      `;
-      $('bpw-publishers').innerHTML = state.selectedAd.pubIndices.map(i => `
-        <button class="cursor-interaction" data-pub-idx="${i}" aria-pressed="${state.activePubs.has(i)}">
-          <i class="swatch" style="border-color:${PUB_COLORS[i]};border-top-style:${i === 0 ? 'solid' : 'dashed'}"></i>
-          ${PUBLISHERS[i]}
-        </button>
-      `).join('');
-      $('bpw-summary-label').textContent = 'Website Content · 9 Canonical Publishers';
-      $('bpw-chart-subtitle').textContent = 'Daily Apify Tasks · 01:00 SGT';
-      renderWebsiteInfo();
-      renderTelegramReactions(null);
-      return;
+    // 2. Metric Segment Buttons
+    const metricsContainer = $('bpw-metrics');
+    if (metricsContainer) {
+      if (!isCampaign) {
+        metricsContainer.style.display = 'flex';
+        const availableMetrics = ['placements', 'views', 'reactions', 'forwards'];
+        metricsContainer.innerHTML = availableMetrics.map(m => `
+          <button class="cursor-interaction" data-perf-metric="${m}" aria-pressed="${state.perfMetric === m}">
+            ${METRIC_LABELS[m] || m}
+          </button>
+        `).join('');
+      } else {
+        metricsContainer.style.display = 'none';
+      }
     }
 
-    // Telegram Platform
-    const availableMetrics = ['views', 'reactions', 'forwards'];
-    if (!availableMetrics.includes(state.metric)) {
-      state.metric = 'views';
+    // 3. Main Chart / Content View
+    if (!isCampaign) {
+      // Publisher Comparison View
+      $('bpw-perf-title').textContent = `Publisher comparison · ${perfData.sponsor}`;
+      $('bpw-chart-subtitle').textContent = `${perfData.total_placements} placements across ${pubsSummary.length} publishers`;
+      renderPublisherComparison(perfData);
+      renderAsiaOnePositioning(perfData.asiaone_positioning);
+    } else {
+      // Individual Campaign View
+      const cd = perfData.campaign_details || {};
+      const typeLabel = cd.campaign_type ? cd.campaign_type.toUpperCase() : 'CAMPAIGN';
+      $('bpw-perf-title').textContent = `${typeLabel}: ${cd.sample_title || 'Campaign'}`;
+      $('bpw-chart-subtitle').textContent = `${cd.placement_count || 0} placements · ${cd.start_date || 'Flight'}`;
+      renderCampaignFlight(perfData);
+      renderCampaignPlacementSnapshot(perfData);
     }
 
-    $('bpw-metrics').innerHTML = availableMetrics.map(m => `
-      <button class="cursor-interaction" data-metric="${m}" aria-pressed="${state.metric === m}">
-        ${METRIC_LABELS[m] || m}
-      </button>
-    `).join('');
-
-    $('bpw-publishers').innerHTML = state.selectedAd.pubIndices.map(i => `
-      <button class="cursor-interaction" data-pub-idx="${i}" aria-pressed="${state.activePubs.has(i)}">
-        <i class="swatch" style="border-color:${PUB_COLORS[i]};border-top-style:${i === 0 ? 'solid' : 'dashed'}"></i>
-        ${PUBLISHERS[i]}
-      </button>
-    `).join('');
-
-    $('bpw-summary-label').textContent = `${METRIC_LABELS[state.metric] || 'Views'} · Verified Telegram Observations`;
-    $('bpw-chart-subtitle').textContent = 'Strict telemetry from raw_ingestion.telegram_metrics';
-
-    const tgData = await fetchTelegramPerformance();
-    renderTelegramChartAndSnapshot(tgData);
-    renderTelegramReactions(tgData);
+    // 4. Reactions Breakdown
+    renderCompactReactions(perfData.emoji_breakdown);
   }
 
-  function renderSocialChartAndSnapshot(socData, platform) {
+  function renderPublisherComparison(perfData) {
     const chartArea = $('bpw-chart');
-    const snapshotArea = $('bpw-results');
+    if (!chartArea) return;
 
-    if (!socData || socData.status === 'SUSPENDED' || !socData.publisher_metrics || !socData.publisher_metrics.length) {
-      const platName = platform ? platform.charAt(0).toUpperCase() + platform.slice(1) : 'Social Media';
-      chartArea.innerHTML = `
-        <div class="apple-empty-state" style="padding: 48px 24px; text-align: center; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 240px;">
-          <div style="width: 48px; height: 48px; border-radius: 24px; background: rgba(0, 122, 255, 0.08); display: flex; align-items: center; justify-content: center; margin-bottom: 16px; color: #007aff;">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect>
-              <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path>
-              <line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line>
-            </svg>
-          </div>
-          <h4 style="margin: 0 0 8px 0; font-size: 16px; font-weight: 600; color: var(--text, #1c1c1e); letter-spacing: -0.01em;">${escapeHtml(platName)} Tracking Suspended</h4>
-          <p style="margin: 0 0 16px 0; font-size: 13px; color: var(--muted, #8e8e93); max-width: 320px; line-height: 1.4;">Stage 7 social media integration is pending approval. Active dashboard telemetry monitors Website and Telegram.</p>
-          <span style="display: inline-block; padding: 4px 10px; border-radius: 12px; background: rgba(142, 142, 147, 0.12); font-size: 11px; font-weight: 600; color: var(--muted, #636366); text-transform: uppercase; letter-spacing: 0.04em;">Stage 6 Production</span>
-        </div>
-      `;
-      snapshotArea.innerHTML = `<div class="muted" style="padding-top:16px;font-size:12px;text-align:center;">${escapeHtml(platName)} active tracking paused</div>`;
-      return;
-    }
-
-    const metricKey = state.metric;
-    const valKey = metricKey === 'views' ? 'avg_views' :
-                   metricKey === 'likes' ? 'avg_likes' :
-                   metricKey === 'comments' ? 'avg_comments' :
-                   metricKey === 'shares' ? 'avg_shares' :
-                   metricKey === 'saves' ? 'avg_saves' :
-                   metricKey === 'reactions' ? 'avg_likes' : 'avg_views';
-
-    const items = socData.publisher_metrics
-      .filter(p => p.platform.toLowerCase() === platform.toLowerCase())
-      .map(p => {
-        const pIdx = PUBLISHERS.indexOf(p.publisher);
-        return {
-          publisher: p.publisher,
-          pIdx: pIdx >= 0 ? pIdx : 0,
-          val: p[valKey] || 0,
-          postCount: p.post_count || 0,
-          er: p.avg_engagement_rate || 0
-        };
-      })
-      .filter(item => item.pIdx >= 0 && state.activePubs.has(item.pIdx) && item.val > 0);
-
-    if (!items.length) {
-      chartArea.innerHTML = `<div class="empty" style="padding:40px 0;text-align:center;color:#888;">No ${escapeHtml(platform)} ${escapeHtml(METRIC_LABELS[metricKey] || metricKey)} observations for selected publishers</div>`;
-      snapshotArea.innerHTML = '<div class="muted" style="padding-top:16px">No active observations</div>';
-      return;
-    }
-
-    items.sort((a, b) => b.val - a.val);
-
-    // SVG Bar Chart Dimensions
-    const w = Math.max(240, Math.round(chartArea.clientWidth || 440));
-    const h = 240;
-    const L = 50, R = 16, T = 16, B = 36;
-    const maxVal = Math.max(...items.map(it => it.val), 10);
-    const step = Math.pow(10, Math.floor(Math.log10(Math.max(maxVal / 4, 1))));
-    const ceilVal = Math.ceil(maxVal / step) * step;
-
-    const y = v => T + (h - T - B) * (1 - (v / ceilVal));
-
-    let svg = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${escapeHtml(platform)} ${METRIC_LABELS[metricKey] || metricKey} across publishers">`;
-
-    for (let j = 0; j <= 4; j++) {
-      const v = (ceilVal * j) / 4;
-      svg += `
-        <line x1="${L}" x2="${w - R}" y1="${y(v)}" y2="${y(v)}" stroke="#e4e4e9" stroke-dasharray="2 2"/>
-        <text class="axis" x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${compactNum(Math.round(v))}</text>
-      `;
-    }
-
-    const barWidth = Math.min(32, Math.max(12, Math.floor((w - L - R) / (items.length * 1.6))));
-    const slotWidth = (w - L - R) / items.length;
-
-    items.forEach((item, idx) => {
-      const bx = L + idx * slotWidth + (slotWidth - barWidth) / 2;
-      const by = y(item.val);
-      const bh = Math.max(2, (h - B) - by);
-      const color = PUB_COLORS[item.pIdx] || '#ff8c4e';
-      const label = item.publisher.length > 8 ? item.publisher.slice(0, 7) + '…' : item.publisher;
-
-      svg += `
-        <rect x="${bx}" y="${by}" width="${barWidth}" height="${bh}" rx="4" fill="${color}" opacity="0.9">
-          <title>${escapeHtml(item.publisher)}: ${item.val.toLocaleString()} ${METRIC_LABELS[metricKey] || metricKey} (${item.postCount} posts, ${item.er}% ER)</title>
-        </rect>
-        <text class="axis" x="${bx + barWidth / 2}" y="${h - 10}" text-anchor="middle" font-size="10">${escapeHtml(label)}</text>
-      `;
+    const pubs = (perfData.publishers_summary || []).filter(p => {
+      const idx = PUBLISHERS.indexOf(p.publisher);
+      return idx >= 0 && state.activePubs.has(idx);
     });
 
-    svg += '</svg>';
-    chartArea.innerHTML = svg;
+    if (!pubs.length) {
+      chartArea.innerHTML = '<div class="empty" style="padding:40px 0;text-align:center;color:#888;">No placements observed for selected publishers</div>';
+      return;
+    }
 
-    // Snapshot Widget Rankings
-    const leader = items[0];
-    snapshotArea.innerHTML = `
-      <div class="snapshot-hero">
-        <div class="snapshot-big">${compactNum(leader.val)}</div>
-        <div class="snapshot-name">${escapeHtml(leader.publisher)} · ${leader.er ? leader.er.toFixed(1) + '% ER' : ''}</div>
-      </div>
-      <div class="snapshot-list">
-        ${items.slice(1).map(it => {
-          const isAO = it.publisher === 'AsiaOne';
-          const pct = leader.val ? Math.round((it.val / leader.val) * 100) : 0;
+    const metric = state.perfMetric || 'placements';
+    const getVal = p => {
+      if (metric === 'views') return p.avg_views || 0;
+      if (metric === 'reactions') return p.avg_reactions || 0;
+      if (metric === 'forwards') return p.avg_forwards || 0;
+      return p.placement_count || 0;
+    };
+
+    const maxVal = Math.max(...pubs.map(getVal), 1);
+
+    // Render Clean Apple-Style Comparison Rows
+    chartArea.innerHTML = `
+      <div class="pub-comp-card">
+        ${pubs.map(p => {
+          const idx = PUBLISHERS.indexOf(p.publisher);
+          const color = PUB_COLORS[idx] || '#FF5A1F';
+          const val = getVal(p);
+          const pct = Math.round((val / maxVal) * 100);
+          const hasTg = p.telegram_placements > 0;
+          const isAO = p.publisher === 'AsiaOne';
+
+          let metricDetail = '';
+          if (metric === 'placements') {
+            const parts = [];
+            if (p.website_placements > 0) parts.push(`${p.website_placements} web`);
+            if (p.telegram_placements > 0) parts.push(`${p.telegram_placements} tg`);
+            metricDetail = parts.join(' · ');
+          } else if (metric === 'views') {
+            metricDetail = hasTg ? `avg ${compactNum(p.avg_views)} (${p.sample_size} tg)` : 'No TG posts';
+          } else if (metric === 'reactions') {
+            metricDetail = hasTg ? `avg ${p.avg_reactions} reactions` : 'No TG posts';
+          } else if (metric === 'forwards') {
+            metricDetail = hasTg ? `avg ${p.avg_forwards} forwards` : 'No TG posts';
+          }
+
           return `
-            <div class="result ${isAO ? 'asiaone-result' : ''}">
-              <div>
-                <span>${escapeHtml(it.publisher)}</span>
-                <strong>${compactNum(it.val)} <small style="font-weight:400;color:#888;">(${it.er ? it.er.toFixed(1) + '%' : ''})</small></strong>
+            <div class="pub-comp-row ${isAO ? 'pub-comp-ao' : ''}">
+              <div class="pub-comp-info">
+                <i class="swatch" style="border-color:${color};border-top-style:${idx === 0 ? 'solid' : 'dashed'}"></i>
+                <span>${escapeHtml(p.publisher)}</span>
               </div>
-              <div class="bar-track">
-                <b style="width:${pct}%;background:${isAO ? '#ff8c4e' : '#b5b5be'}"></b>
+              <div class="pub-comp-bar-wrapper">
+                <div class="pub-comp-bar" style="width:${pct}%;background:${color};"></div>
+              </div>
+              <div class="pub-comp-metrics">
+                <strong>${val.toLocaleString()}</strong>
+                <span class="muted" style="font-size:11px;">${metricDetail}</span>
               </div>
             </div>
           `;
@@ -666,328 +606,196 @@
     `;
   }
 
-  function renderSocialBreakdown(socData, platform) {
-    const area = $('bpw-emoji-area');
-    if (!area) return;
+  function renderAsiaOnePositioning(pos) {
+    const snap = $('bpw-results');
+    if (!snap || !pos) return;
 
-    area.hidden = false;
-    area.style.display = '';
+    $('bpw-snapshot-title').textContent = 'AsiaOne positioning';
+    $('bpw-summary-label').textContent = pos.is_client ? 'Active Client Overview' : 'Sales Prospect Opportunity';
 
-    const platName = platform.charAt(0).toUpperCase() + platform.slice(1);
-    const titleEl = area.querySelector('h3');
-    if (titleEl) titleEl.textContent = `${platName} 15-day lifecycle velocity`;
-    const subEl = $('bpw-emoji-subtitle');
-    if (subEl) subEl.textContent = 'raw_ingestion.social_metrics';
+    snap.innerHTML = `
+      <div class="pos-card">
+        <div class="pos-hero">
+          <div class="pos-hero-val">${pos.asiaone_share_pct}%</div>
+          <div class="pos-hero-lbl">AsiaOne Share · ${pos.asiaone_placements} of ${pos.total_placements} posts</div>
+        </div>
+        <div class="pos-insight">
+          ${escapeHtml(pos.sales_insight)}
+        </div>
+        ${pos.top_competitors && pos.top_competitors.length ? `
+          <div class="pos-competitors">
+            <div style="font-size:11.5px;font-weight:600;color:#dedee4;margin-bottom:2px;">Competitor Placements</div>
+            ${pos.top_competitors.slice(0, 4).map(c => `
+              <div class="pos-comp-item">
+                <span>${escapeHtml(c.publisher)}</span>
+                <strong>${c.placement_count} posts (${c.share_pct}%)</strong>
+              </div>
+              <div class="pos-comp-bar">
+                <div class="pos-comp-fill" style="width:${c.share_pct}%;"></div>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
 
-    const checkpoints = (socData && socData.lifecycle_checkpoints) || [];
-    if (!socData || socData.status === 'SUSPENDED' || !checkpoints.length) {
-      $('bpw-emojis').innerHTML = '<div class="muted" style="padding:24px;text-align:center;font-size:12px;">Stage 7 lifecycle velocity tracking suspended</div>';
+  function renderCampaignFlight(perfData) {
+    const chartArea = $('bpw-chart');
+    if (!chartArea) return;
+
+    const cd = perfData.campaign_details;
+    if (!cd) {
+      chartArea.innerHTML = '<div class="empty" style="padding:24px;text-align:center;color:#888;">Flight details unavailable</div>';
       return;
     }
 
-    const cpMap = {};
-    checkpoints.forEach(c => {
-      cpMap[c.checkpoint] = c;
-    });
-
-    const cpKeys = ['baseline', 'day3', 'day5', 'day8', 'day11', 'day15'];
-    const cpLabels = ['Baseline', 'Day 3', 'Day 5', 'Day 8', 'Day 11', 'Day 15'];
-
-    const rows = [
-      {
-        metric: 'Avg Views',
-        vals: cpKeys.map(k => cpMap[k] ? compactNum(Math.round(cpMap[k].avg_views || 0)) : '--'),
-        final: cpMap['day15'] && cpMap['baseline'] && cpMap['baseline'].avg_views > 0
-               ? `+${Math.round(((cpMap['day15'].avg_views - cpMap['baseline'].avg_views) / cpMap['baseline'].avg_views) * 100)}%`
-               : '--'
-      },
-      {
-        metric: 'Avg Likes',
-        vals: cpKeys.map(k => cpMap[k] ? compactNum(Math.round(cpMap[k].avg_likes || 0)) : '--'),
-        final: cpMap['day15'] && cpMap['baseline'] && cpMap['baseline'].avg_likes > 0
-               ? `+${Math.round(((cpMap['day15'].avg_likes - cpMap['baseline'].avg_likes) / cpMap['baseline'].avg_likes) * 100)}%`
-               : '--'
-      },
-      {
-        metric: 'Avg Comments',
-        vals: cpKeys.map(k => cpMap[k] ? Math.round(cpMap[k].avg_comments || 0).toLocaleString() : '--'),
-        final: cpMap['day15'] && cpMap['baseline'] && cpMap['baseline'].avg_comments > 0
-               ? `+${Math.round(((cpMap['day15'].avg_comments - cpMap['baseline'].avg_comments) / cpMap['baseline'].avg_comments) * 100)}%`
-               : '--'
-      },
-      {
-        metric: 'Avg Engagement',
-        vals: cpKeys.map(k => cpMap[k] && cpMap[k].avg_engagement_rate ? `${cpMap[k].avg_engagement_rate.toFixed(2)}%` : '--'),
-        final: cpMap['day15'] && cpMap['day15'].avg_engagement_rate ? `${cpMap['day15'].avg_engagement_rate.toFixed(2)}%` : '--'
-      },
-      {
-        metric: 'Observations',
-        vals: cpKeys.map(k => cpMap[k] ? (cpMap[k].observation_count || 0).toString() : '0'),
-        final: `${checkpoints.reduce((sum, c) => sum + (c.observation_count || 0), 0)} Total`
-      }
-    ];
-
-    $('bpw-emojis').innerHTML = `
-      <div class="emoji-row emoji-header">
-        <span>Lifecycle Metric</span>
-        ${cpLabels.map(l => `<span>${l}</span>`).join('')}
-        <span>15d Growth</span>
-      </div>
-      ${rows.map((r, i) => `
-        <div class="emoji-row ${i === 0 ? 'emoji-ao' : ''}">
-          <span class="emoji-name">${escapeHtml(r.metric)}</span>
-          ${r.vals.map((v, idx) => `<span class="emoji-count"><span class="emoji-mobile">${cpLabels[idx]}: </span>${v}</span>`).join('')}
-          <strong class="emoji-total">${r.final}</strong>
+    if (cd.has_checkpoints && cd.checkpoint_curves && cd.checkpoint_curves.length > 0) {
+      // 5-Checkpoint Velocity View
+      chartArea.innerHTML = `
+        <div class="campaign-flight-card">
+          <div class="flight-meta">
+            <span><strong>Verified Checkpoint Curves</strong></span>
+            <span>raw_ingestion.telegram_metrics</span>
+          </div>
+          ${cd.checkpoint_curves.map(curve => `
+            <div style="margin-top:8px;">
+              <div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">
+                <a href="${curve.content_url || '#'}" target="_blank" rel="noopener noreferrer" style="color:#1d1d1f;text-decoration:none;">${escapeHtml(curve.post_title)} ↗</a>
+                <span class="pub-badge" style="margin-left:6px;">${escapeHtml(curve.publisher)}</span>
+              </div>
+              <div class="flight-checkpoints">
+                ${curve.points.map(pt => {
+                  const hasViews = pt.views != null;
+                  return `
+                    <div class="cp-node">
+                      <div class="cp-time">${pt.checkpoint}</div>
+                      <div class="cp-views" style="${hasViews ? 'color:#1d1d1f;' : 'color:#a1a1a6;'}">${hasViews ? compactNum(pt.views) : 'Pending'}</div>
+                      <div style="font-size:10px;color:#8e8e93;margin-top:2px;">${pt.reactions != null ? pt.reactions + ' rx' : '—'}</div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          `).join('')}
         </div>
-      `).join('')}
-    `;
-  }
+      `;
+      return;
+    }
 
-  function renderStage7Placeholder(platName) {
-    const chartArea = $('bpw-chart');
-    const snapshotArea = $('bpw-results');
+    if (cd.has_baseline && cd.baseline_snapshots && cd.baseline_snapshots.length > 0) {
+      // Baseline Snapshot View
+      chartArea.innerHTML = `
+        <div class="campaign-flight-card">
+          <div class="flight-meta">
+            <span><strong>Baseline Telemetry Snapshot</strong></span>
+            <span>raw_ingestion.telegram_metrics</span>
+          </div>
+          ${cd.baseline_snapshots.map(b => `
+            <div style="margin-top:8px;background:#fff;border:1px solid #e1e1e6;border-radius:8px;padding:12px;">
+              <div style="font-size:13px;font-weight:600;">
+                <a href="${b.content_url || '#'}" target="_blank" rel="noopener noreferrer" style="color:#1d1d1f;text-decoration:none;">${escapeHtml(b.post_title)} ↗</a>
+                <span class="pub-badge" style="margin-left:6px;">${escapeHtml(b.publisher)}</span>
+              </div>
+              <div style="display:flex;gap:16px;margin-top:8px;font-size:12.5px;">
+                <div><strong>${compactNum(b.views)}</strong> <span class="muted">Views</span></div>
+                <div><strong>${b.reactions != null ? b.reactions.toLocaleString() : '—'}</strong> <span class="muted">Reactions</span></div>
+                <div><strong>${b.forwards != null ? b.forwards.toLocaleString() : '—'}</strong> <span class="muted">Forwards</span></div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+      return;
+    }
 
+    // Website-only or content list
+    const placements = cd.placements || [];
     chartArea.innerHTML = `
-      <div class="stage7-placeholder" style="padding: 36px 20px; text-align: center;">
-        <div style="display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:22px;background:#f2f2f7;color:#8e8e93;margin-bottom:12px;">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>
+      <div class="campaign-flight-card">
+        <div class="flight-meta">
+          <span><strong>Sponsored Content Items (${placements.length})</strong></span>
+          <span>Website &amp; Telegram Ingestion</span>
         </div>
-        <div style="font-size:15px;font-weight:600;color:#1c1c1e;margin-bottom:6px;">${escapeHtml(platName)} Integration · Stage 7</div>
-        <p style="font-size:13px;color:#8e8e93;max-width:380px;margin:0 auto 14px;line-height:1.45;">
-          Social media ingestion for ${escapeHtml(platName)} is scheduled for Stage 7. Active ingestion currently monitors all 9 website publishers and 8 Telegram channels.
-        </p>
-        <span style="display:inline-block;padding:4px 12px;border-radius:12px;background:#e5e5ea;color:#3a3a3c;font-size:12px;font-weight:500;">
-          Scope: Website &amp; Telegram (Stages 1–6)
-        </span>
-      </div>
-    `;
-
-    snapshotArea.innerHTML = `
-      <div class="snapshot-hero" style="padding-top:20px;">
-        <div class="snapshot-big" style="color:#8e8e93;font-size:28px;">Stage 7</div>
-        <div class="snapshot-name">${escapeHtml(platName)} Scheduled</div>
-      </div>
-      <div style="font-size:12px;color:#8e8e93;padding:12px 0;line-height:1.45;">
-        Native social media API collectors and checkpoint tracking will be activated during Stage 7.
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+          ${placements.map(p => `
+            <div style="background:#fff;border:1px solid #e1e1e6;border-radius:8px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+              <div>
+                <a href="${p.content_url || '#'}" target="_blank" rel="noopener noreferrer" style="font-size:12.5px;font-weight:600;color:#1d1d1f;text-decoration:none;">${escapeHtml(p.title)} ↗</a>
+                <div class="muted" style="font-size:11px;margin-top:2px;">${escapeHtml(p.publisher)} · ${escapeHtml(p.platform)} · ${formatDate(p.published_date)}</div>
+              </div>
+              <span class="pub-badge ${p.publisher === 'AsiaOne' ? 'ao' : ''}">${escapeHtml(p.publisher)}</span>
+            </div>
+          `).join('')}
+        </div>
       </div>
     `;
   }
 
-  function renderWebsiteInfo() {
-    const chartArea = $('bpw-chart');
-    const snapshotArea = $('bpw-results');
-    const ad = state.selectedAd;
-    const pubList = ad ? ad.pubIndices.map(i => PUBLISHERS[i]) : PUBLISHERS;
+  function renderCampaignPlacementSnapshot(perfData) {
+    const snap = $('bpw-results');
+    if (!snap) return;
 
-    chartArea.innerHTML = `
-      <div class="website-info-card" style="padding: 24px 16px;">
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
-          <span style="display:inline-block;width:8px;height:8px;border-radius:4px;background:#34c759;"></span>
-          <span style="font-size:14px;font-weight:600;color:#1c1c1e;">Daily Website Scrapers Active · 01:00 SGT</span>
+    const cd = perfData.campaign_details || {};
+    $('bpw-snapshot-title').textContent = 'Flight overview';
+    $('bpw-summary-label').textContent = `${cd.campaign_type || 'Campaign'} Scope`;
+
+    snap.innerHTML = `
+      <div class="pos-card">
+        <div class="pos-hero">
+          <div class="pos-hero-val">${cd.placement_count || 0}</div>
+          <div class="pos-hero-lbl">Total Placements in Flight</div>
         </div>
-        <p style="font-size:13px;color:#636366;line-height:1.45;margin-bottom:16px;">
-          All 9 canonical publishers are ingested daily via Apify tasks. Placements for <strong>${escapeHtml(ad ? ad.sponsor_name : 'all advertisers')}</strong> are identified using disclosure parsing, sponsor matching, and rule-based classifier passes.
-        </p>
-        <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:10px;">
-          <div style="background:#f2f2f7;padding:12px;border-radius:10px;text-align:center;">
-            <div style="font-size:18px;font-weight:700;color:#1c1c1e;">${ad ? (ad.unique_publishers || ad.pubIndices.length || 1) : (state.publishers ? state.publishers.length : 9)}</div>
-            <div style="font-size:11px;color:#8e8e93;">Active Publishers</div>
-          </div>
-          <div style="background:#f2f2f7;padding:12px;border-radius:10px;text-align:center;">
-            <div style="font-size:18px;font-weight:700;color:#1c1c1e;">${ad ? (ad.website_count != null ? ad.website_count : (ad.website_content != null ? ad.website_content : (ad.platform === 'Website' ? ad.total_content : ad.total_content))) : (state.summary && state.summary.website_content ? state.summary.website_content.exact : (state.summary && state.summary.platforms ? state.summary.platforms.website : 714))}</div>
-            <div style="font-size:11px;color:#8e8e93;">Branded Articles</div>
-          </div>
-          <div style="background:#f2f2f7;padding:12px;border-radius:10px;text-align:center;">
-            <div style="font-size:18px;font-weight:700;color:#1c1c1e;">100%</div>
-            <div style="font-size:11px;color:#8e8e93;">Pipeline Delivery</div>
-          </div>
+        <div class="pos-insight">
+          Flight Active: <strong>${formatDate(cd.start_date)}</strong> ${cd.end_date !== cd.start_date ? `to <strong>${formatDate(cd.end_date)}</strong>` : ''}
+        </div>
+        <div class="pos-competitors">
+          <div style="font-size:11.5px;font-weight:600;color:#dedee4;margin-bottom:4px;">Publishers in Flight</div>
+          ${(perfData.publishers_summary || []).map(p => `
+            <div class="pos-comp-item">
+              <span>${escapeHtml(p.publisher)}</span>
+              <strong>${p.placement_count} posts</strong>
+            </div>
+          `).join('')}
         </div>
       </div>
     `;
+  }
 
-    snapshotArea.innerHTML = `
-      <div class="snapshot-hero">
-        <div class="snapshot-big">${ad ? (ad.website_count != null ? ad.website_count : (ad.website_content != null ? ad.website_content : (ad.platform === 'Website' ? ad.total_content : ad.total_content))) : (state.summary && state.summary.website_content ? state.summary.website_content.exact : (state.summary && state.summary.platforms ? state.summary.platforms.website : 714))}</div>
-        <div class="snapshot-name">${ad ? escapeHtml(ad.sponsor_name) : 'Website'} Placements</div>
-      </div>
-      <div class="snapshot-list" style="margin-top:12px;">
-        ${pubList.slice(0, 4).map((pName) => `
-          <div class="result">
-            <div>
-              <span>${escapeHtml(pName)}</span>
-              <strong>Active</strong>
-            </div>
-            <div class="bar-track">
-              <b style="width:100%;background:#ff8c4e"></b>
-            </div>
+  function renderCompactReactions(emojis) {
+    const area = $('bpw-emoji-area');
+    const container = $('bpw-emojis');
+    const sub = $('bpw-emoji-subtitle');
+    if (!area || !container) return;
+
+    if (!emojis || !emojis.length) {
+      container.innerHTML = '<div class="muted" style="padding:12px;text-align:center;font-size:12px;">No Telegram emoji reactions observed for selected scope</div>';
+      if (sub) sub.textContent = '0 reactions observed';
+      return;
+    }
+
+    const total = emojis.reduce((s, e) => s + (e.count || 0), 0);
+    if (sub) sub.textContent = `${total.toLocaleString()} total reactions observed`;
+
+    container.innerHTML = `
+      <div class="emoji-pill-grid">
+        ${emojis.slice(0, 10).map(e => `
+          <div class="emoji-pill">
+            <span class="emoji-sym">${e.emoji}</span>
+            <span class="emoji-val">${e.count.toLocaleString()}</span>
           </div>
         `).join('')}
       </div>
     `;
   }
 
-  function renderTelegramChartAndSnapshot(tgData) {
-    const chartArea = $('bpw-chart');
-    const snapshotArea = $('bpw-results');
+  // ==========================================
+  // SECTION C: CROSS-MARKET ANALYSIS
+  // ==========================================
 
-    if (!tgData || !tgData.publisher_metrics || !tgData.publisher_metrics.length) {
-      chartArea.innerHTML = '<div class="empty" style="padding:40px 0;text-align:center;color:#888;">No Telegram observations recorded</div>';
-      snapshotArea.innerHTML = '<div class="muted" style="padding-top:16px">No Telegram data</div>';
-      return;
-    }
-
-    const pubMetrics = tgData.publisher_metrics;
-    const metricKey = state.metric;
-
-    const valKey = metricKey === 'views' ? 'avg_views' : (metricKey === 'reactions' ? 'avg_reactions' : 'avg_forwards');
-    const items = pubMetrics
-      .map(p => {
-        const pIdx = PUBLISHERS.indexOf(p.publisher);
-        return {
-          publisher: p.publisher,
-          pIdx: pIdx >= 0 ? pIdx : 0,
-          val: p[valKey] || 0,
-          postCount: p.post_count || 0
-        };
-      })
-      .filter(item => item.pIdx >= 0 && state.activePubs.has(item.pIdx) && item.val > 0);
-
-    if (!items.length) {
-      chartArea.innerHTML = '<div class="empty" style="padding:40px 0;text-align:center;color:#888;">No Telegram engagement data for selected publishers</div>';
-      snapshotArea.innerHTML = '<div class="muted" style="padding-top:16px">No active observations</div>';
-      return;
-    }
-
-    items.sort((a, b) => b.val - a.val);
-
-    // SVG Bar Chart Dimensions
-    const w = Math.max(240, Math.round(chartArea.clientWidth || 440));
-    const h = 240;
-    const L = 50, R = 16, T = 16, B = 36;
-    const maxVal = Math.max(...items.map(it => it.val), 10);
-    const step = Math.pow(10, Math.floor(Math.log10(Math.max(maxVal / 4, 1))));
-    const ceilVal = Math.ceil(maxVal / step) * step;
-
-    const y = v => T + (h - T - B) * (1 - (v / ceilVal));
-
-    let svg = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Telegram ${METRIC_LABELS[metricKey]} across publishers">`;
-
-    // Horizontal Grid Lines & Y-Axis Labels
-    for (let j = 0; j <= 4; j++) {
-      const v = (ceilVal * j) / 4;
-      svg += `
-        <line x1="${L}" x2="${w - R}" y1="${y(v)}" y2="${y(v)}" stroke="#e4e4e9" stroke-dasharray="2 2"/>
-        <text class="axis" x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${compactNum(Math.round(v))}</text>
-      `;
-    }
-
-    // Bars for each publisher
-    const barWidth = Math.min(32, Math.max(12, Math.floor((w - L - R) / (items.length * 1.6))));
-    const slotWidth = (w - L - R) / items.length;
-
-    items.forEach((item, idx) => {
-      const bx = L + idx * slotWidth + (slotWidth - barWidth) / 2;
-      const by = y(item.val);
-      const bh = (h - B) - by;
-      const color = PUB_COLORS[item.pIdx] || '#ff8c4e';
-      const label = item.publisher.length > 8 ? item.publisher.slice(0, 7) + '…' : item.publisher;
-
-      svg += `
-        <rect x="${bx}" y="${by}" width="${barWidth}" height="${bh}" rx="4" fill="${color}" opacity="0.9">
-          <title>${escapeHtml(item.publisher)}: ${item.val.toLocaleString()} ${METRIC_LABELS[metricKey] || metricKey} (${item.postCount} posts)</title>
-        </rect>
-        <text class="axis" x="${bx + barWidth / 2}" y="${h - 10}" text-anchor="middle" font-size="10">${escapeHtml(label)}</text>
-      `;
-    });
-
-    svg += '</svg>';
-    chartArea.innerHTML = svg;
-
-    // Snapshot Widget Rankings
-    const leader = items[0];
-    snapshotArea.innerHTML = `
-      <div class="snapshot-hero">
-        <div class="snapshot-big">${compactNum(leader.val)}</div>
-        <div class="snapshot-name">${escapeHtml(leader.publisher)}</div>
-      </div>
-      <div class="snapshot-list">
-        ${items.slice(1).map(it => {
-          const isAO = it.publisher === 'AsiaOne';
-          const pct = leader.val ? Math.round((it.val / leader.val) * 100) : 0;
-          return `
-            <div class="result ${isAO ? 'asiaone-result' : ''}">
-              <div>
-                <span>${escapeHtml(it.publisher)}</span>
-                <strong>${compactNum(it.val)}</strong>
-              </div>
-              <div class="bar-track">
-                <b style="width:${pct}%;background:${isAO ? '#ff8c4e' : '#b5b5be'}"></b>
-              </div>
-            </div>
-          `;
-        }).join('')}
-      </div>
-    `;
-  }
-
-  // 5. Telegram Reactions Table (Strict Telemetry from raw_ingestion.telegram_metrics)
-  function renderTelegramReactions(tgData) {
-    const area = $('bpw-emoji-area');
-    if (!area) return;
-
-    if (state.platform !== 'telegram' || !tgData) {
-      area.hidden = true;
-      area.style.display = 'none';
-      return;
-    }
-
-    area.hidden = false;
-    area.style.display = '';
-
-    const titleEl = area.querySelector('h3');
-    if (titleEl) titleEl.textContent = 'Telegram reactions';
-    const subEl = $('bpw-emoji-subtitle');
-    if (subEl) subEl.textContent = '48h · observations';
-
-    const emojis = tgData.emoji_breakdown || [];
-    if (!emojis.length) {
-      $('bpw-emojis').innerHTML = '<div style="padding:16px;text-align:center;color:#888;">No emoji reactions recorded in raw_ingestion.telegram_metrics</div>';
-      return;
-    }
-
-    const topEmojis = emojis.slice(0, 6);
-    const totalReactions = emojis.reduce((sum, e) => sum + (e.count || 0), 0);
-
-    $('bpw-emojis').innerHTML = `
-      <div class="emoji-row emoji-header">
-        <span>Channel</span>
-        ${topEmojis.map(e => `<span>${e.emoji}</span>`).join('')}
-        <span>Total</span>
-      </div>
-      ${(tgData.publisher_metrics || []).slice(0, 5).map((p) => {
-        const isAO = p.publisher === 'AsiaOne';
-        const chEmojis = (tgData.channel_emojis && tgData.channel_emojis[p.publisher]) || {};
-        const pTotal = Object.values(chEmojis).reduce((a, b) => a + b, 0);
-        return `
-          <div class="emoji-row ${isAO ? 'emoji-ao' : ''}">
-            <span class="emoji-name">${escapeHtml(p.publisher)}</span>
-            ${topEmojis.map((e) => {
-              const count = chEmojis[e.emoji];
-              const displayCount = (count !== undefined && count > 0) ? count.toLocaleString() : '—';
-              return `<span class="emoji-count"><span class="emoji-mobile">${e.emoji} </span>${displayCount}</span>`;
-            }).join('')}
-            <strong class="emoji-total"><span class="emoji-mobile">Total </span>${pTotal > 0 ? pTotal.toLocaleString() : '—'}</strong>
-          </div>
-        `;
-      }).join('')}
-    `;
-  }
-
-  // 6. Cross-Market Analysis (Heatmaps)
   function normalizeCrossMarket(data) {
     if (!data) return { industry_publisher: [], publisher_format: [] };
     let indRows = data.industry_publisher || [];
-    // If indRows are raw unpivoted rows (multiple items sharing the same .industry)
     const isUnpivotedInd = indRows.length > 0 && indRows[0].hasOwnProperty('publisher') && indRows[0].hasOwnProperty('count');
     if (isUnpivotedInd) {
       const map = {};
@@ -1054,7 +862,6 @@
     const pickerEl = $('bpw-picker');
 
     if (isInd) {
-      // Industry x Publisher
       const rows = state.crossMarket.industry_publisher || [];
       const cols = PUBLISHERS;
       let maxVal = 1;
@@ -1079,7 +886,7 @@
                 ${cols.map((c, idx) => {
                   const val = r[c] || 0;
                   return `
-                    <td class="${idx === 0 ? 'ao' : ''}" style="${heatStyle(val, maxVal)}">
+                    <td class="${idx === 0 ? 'ao' : ''} cell-interactive" style="${heatStyle(val, maxVal)}" data-industry="${escapeHtml(r.industry)}" data-publisher="${escapeHtml(c)}" data-count="${val}">
                       ${val || '–'}
                     </td>
                   `;
@@ -1096,7 +903,6 @@
       renderCrossTiles(rows, cols, maxVal);
 
     } else {
-      // Publisher x Format
       const rows = state.crossMarket.publisher_format || [];
       const cols = ['Article', 'Video', 'Image', 'Carousel', 'Post'];
       let maxVal = 1;
@@ -1115,7 +921,7 @@
             </tr>
           </thead>
           <tbody>
-            ${rows.map((r, rIdx) => {
+            ${rows.map((r) => {
               const isAO = r.publisher === 'AsiaOne';
               return `
                 <tr>
@@ -1123,7 +929,7 @@
                   ${cols.map(c => {
                     const val = r[c] || 0;
                     return `
-                      <td class="${isAO ? 'ao' : ''}" style="${heatStyle(val, maxVal)}">
+                      <td class="${isAO ? 'ao' : ''} cell-interactive" style="${heatStyle(val, maxVal)}" data-publisher="${escapeHtml(r.publisher)}" data-format="${escapeHtml(c)}" data-count="${val}">
                         ${val || '–'}
                       </td>
                     `;
@@ -1152,8 +958,12 @@
     tilesEl.innerHTML = cols.map((c, idx) => {
       const val = row[c] || 0;
       const isAO = (isInd && idx === 0) || (!isInd && row.publisher === 'AsiaOne');
+      const indAttr = isInd ? `data-industry="${escapeHtml(row.industry)}"` : '';
+      const pubAttr = isInd ? `data-publisher="${escapeHtml(c)}"` : `data-publisher="${escapeHtml(row.publisher)}"`;
+      const fmtAttr = !isInd ? `data-format="${escapeHtml(c)}"` : '';
+
       return `
-        <div class="tile ${isAO ? 'ao' : ''}" style="${heatStyle(val, maxVal)}">
+        <div class="tile ${isAO ? 'ao' : ''} cell-interactive" style="${heatStyle(val, maxVal)}" ${indAttr} ${pubAttr} ${fmtAttr}>
           <span>${c}</span>
           <strong>${val || '–'}</strong>
         </div>
@@ -1161,7 +971,10 @@
     }).join('');
   }
 
-  // 7. Publisher Share Rankings (Bottom Left Dark Widget)
+  // ==========================================
+  // BOTTOM OVERVIEW: PUBLISHER SHARE & BADGES
+  // ==========================================
+
   async function loadPublisherShare() {
     try {
       const q = dateParams();
@@ -1170,7 +983,6 @@
       const ranking = data.publishers_share || data.top_publishers || data.publishers || [];
       state.publishers = ranking;
 
-      // Also set AsiaOne market share KPI if present
       const aoPub = ranking.find(p => (p.publisher || p.publisher_name) === 'AsiaOne');
       if (aoPub && $('kpi-ao-val')) {
         $('kpi-ao-val').textContent = (aoPub.percentage || '4.7') + '%';
@@ -1202,7 +1014,6 @@
     }
   }
 
-  // 8. Review Queue Count Badge
   async function loadReviewCount() {
     try {
       const data = await fetch('/api/review/summary').then(r => r.json());
@@ -1216,7 +1027,10 @@
     } catch (e) {}
   }
 
-  // 9. Content Explorer Modal
+  // ==========================================
+  // MODALS & CONTENT EXPLORER
+  // ==========================================
+
   async function loadContentExplorer(page = 1) {
     state.explorerPage = page;
     const body = $('explorer-table-container');
@@ -1301,53 +1115,6 @@
     }
   }
 
-  // 10. Sales Prospects Modal
-  function openProspectsModal() {
-    const modal = $('modal-prospects');
-    const container = $('prospects-table-container');
-    const countLabel = $('prospects-count-label');
-    if (!modal) return;
-
-    const opps = (state.competitors && (state.competitors.advertiser_opportunities || state.competitors.competitor_opportunities)) ? (state.competitors.advertiser_opportunities || state.competitors.competitor_opportunities) : [];
-    countLabel.textContent = `${opps.length} high-potential competitor advertiser prospects`;
-
-    if (!opps.length) {
-      container.innerHTML = '<div class="empty" style="padding:24px;text-align:center;color:#888;">No active competitor prospects identified.</div>';
-    } else {
-      container.innerHTML = `
-        <table class="modal-data-table">
-          <thead>
-            <tr>
-              <th>Advertiser</th>
-              <th>Industry</th>
-              <th style="text-align:center;">Competitor Placements</th>
-              <th>Top Publishers</th>
-              <th>Last Observed</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${opps.map(op => {
-              const pubs = Array.isArray(op.publishers) ? op.publishers.join(', ') : (op.publishers_str || op.title || '');
-              const count = op.competitor_placements || op.other_media_count || op.count || op.total_content || 1;
-              const dateStr = formatDate(op.latest_activity || op.latest_date || op.last_seen || op.date);
-              return `
-                <tr>
-                  <td><strong>${escapeHtml(op.company || op.sponsor || op.sponsor_name)}</strong></td>
-                  <td class="muted">${escapeHtml(op.industry || 'General')}</td>
-                  <td style="text-align:center;font-weight:600;">${count}</td>
-                  <td>${escapeHtml(pubs)}</td>
-                  <td class="muted">${dateStr}</td>
-                </tr>
-              `;
-            }).join('')}
-          </tbody>
-        </table>
-      `;
-    }
-
-    showModal('modal-prospects');
-  }
-
   function showModal(id) {
     const el = $(id);
     if (!el) return;
@@ -1365,11 +1132,12 @@
     }
   }
 
-  // 11. Event Delegation & Listeners
-  function initEvents() {
-    // Top Navigation is standard links (<a href="...">)
+  // ==========================================
+  // EVENT LISTENERS & DELEGATION
+  // ==========================================
 
-    // Advertiser Filters (All / Prospects / AsiaOne)
+  function initEvents() {
+    // Advertiser Directory Filters (All / Prospects / AsiaOne clients)
     $('bpw-filters').addEventListener('click', e => {
       const btn = e.target.closest('button');
       if (!btn) return;
@@ -1385,7 +1153,7 @@
       renderAdvertiserTable();
     });
 
-    // Advertiser Row Selection & Show More
+    // Advertiser Row Click
     $('bpw-ads').addEventListener('click', e => {
       const btn = e.target.closest('button[data-ad-idx]');
       if (!btn) return;
@@ -1396,48 +1164,39 @@
       }
     });
 
+    // Show More / Fewer Advertisers
     $('bpw-more').addEventListener('click', () => {
       state.expandedAds = !state.expandedAds;
       renderAdvertiserTable();
     });
 
-    // Campaign Dropdown Change
+    // Campaign Selector Change
     const campSelect = $('bpw-campaign');
     if (campSelect) {
       campSelect.addEventListener('change', e => {
-        const val = e.target.value;
-        state.selectedCampaign = val;
-        if (val === 'all') {
-          // Reset to all advertiser publishers
-          if (state.selectedAd) {
-            state.activePubs = new Set(state.selectedAd.pubIndices);
-            const count = state.selectedAd.unique_publishers || state.selectedAd.pubIndices.length || 1;
-            $('bpw-profile').textContent = `${state.selectedAd.primary_industry || 'General'} · ${count} publisher${count === 1 ? '' : 's'}`;
-          }
-        } else {
-          const idx = parseInt(val, 10);
-          const camp = state.campaigns[idx];
-          if (camp && state.selectedAd) {
-            const campPubs = (camp.publishers || '').split(',').map(s => s.trim().toLowerCase());
-            const matchedPubs = state.selectedAd.pubIndices.filter(pIdx => {
-              const pubName = PUBLISHERS[pIdx].toLowerCase();
-              return campPubs.some(cp => cp.includes(pubName) || pubName.includes(cp));
-            });
-            if (matchedPubs.length > 0) {
-              state.activePubs = new Set(matchedPubs);
-            }
-            $('bpw-profile').textContent = `${state.selectedAd.primary_industry || 'General'} · ${camp.placement_count} placement${camp.placement_count === 1 ? '' : 's'} · ${camp.publishers}`;
-          }
-        }
+        state.selectedCampaign = e.target.value;
         updatePerformanceWidgets();
       });
     }
 
-    // Platform Dropdown Change
-    $('bpw-platform').addEventListener('change', e => {
-      state.platform = e.target.value;
-      state.metric = (PLATFORM_METRICS[state.platform] || PLATFORM_METRICS.telegram)[0];
-      updatePerformanceWidgets();
+    // Platform Selector Change
+    const platSelect = $('bpw-platform');
+    if (platSelect) {
+      platSelect.addEventListener('change', e => {
+        state.platform = e.target.value;
+        updatePerformanceWidgets();
+      });
+    }
+
+    // Performance Metric Toggle (Placements / Views / Reactions / Forwards)
+    $('bpw-metrics').addEventListener('click', e => {
+      const btn = e.target.closest('button[data-perf-metric]');
+      if (!btn) return;
+      state.perfMetric = btn.dataset.perfMetric;
+      $('bpw-metrics').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === btn));
+      if (state.advertiserPerfData) {
+        renderPublisherComparison(state.advertiserPerfData);
+      }
     });
 
     // Publisher Pill Toggles
@@ -1452,18 +1211,16 @@
       } else {
         state.activePubs.add(idx);
       }
-      updatePerformanceWidgets();
+      $('bpw-publishers').querySelectorAll('button').forEach(b => {
+        const pIdx = parseInt(b.dataset.pubIdx, 10);
+        b.setAttribute('aria-pressed', state.activePubs.has(pIdx));
+      });
+      if (state.advertiserPerfData && (!state.selectedCampaign || state.selectedCampaign === 'all')) {
+        renderPublisherComparison(state.advertiserPerfData);
+      }
     });
 
-    // Metric Segment Toggles
-    $('bpw-metrics').addEventListener('click', e => {
-      const btn = e.target.closest('button[data-metric]');
-      if (!btn) return;
-      state.metric = btn.dataset.metric;
-      updatePerformanceWidgets();
-    });
-
-    // Cross-Market Matrix Switch (Industry vs Format)
+    // Cross-Market View Switch (Industry vs Format)
     $('bpw-cross-switch').addEventListener('click', e => {
       const btn = e.target.closest('button[data-cross]');
       if (!btn) return;
@@ -1486,26 +1243,44 @@
       }
     });
 
-    // View Prospects Buttons
-    $('btn-view-prospects').addEventListener('click', () => {
-      openProspectsModal();
-    });
+    // Cross-Market Heatmap Cell Click -> Opens Content Explorer Pre-Filtered
+    const handleHeatCellClick = e => {
+      const cell = e.target.closest('.cell-interactive');
+      if (!cell) return;
+      const pub = cell.dataset.publisher || 'All';
+      const ind = cell.dataset.industry || '';
+      const fmt = cell.dataset.format || 'All';
 
-    $('btn-close-prospects').addEventListener('click', () => {
-      hideModal('modal-prospects');
-    });
+      showModal('modal-content-explorer');
+      if ($('explorer-search')) $('explorer-search').value = ind;
+      if ($('explorer-pub-filter')) $('explorer-pub-filter').value = pub;
+      if ($('explorer-fmt-filter')) $('explorer-fmt-filter').value = fmt;
+      loadContentExplorer(1);
+    };
 
-    $('btn-prospects-apply').addEventListener('click', () => {
-      hideModal('modal-prospects');
-      state.filter = 'prospects';
-      state.searchQuery = '';
-      $('bpw-search').value = '';
-      $('bpw-filters').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.filter === 'prospects'));
-      renderAdvertiserTable();
-      $('bpw-search').scrollIntoView({ behavior: 'smooth', block: 'center' });
-    });
+    $('bpw-matrix').addEventListener('click', handleHeatCellClick);
+    $('bpw-tiles').addEventListener('click', handleHeatCellClick);
 
-    // Content Explorer Modal Open/Close
+    // Sales Opportunity: "View prospects ↗" activates Directory Prospects tab & scrolls
+    const btnProspects = $('btn-view-prospects');
+    if (btnProspects) {
+      btnProspects.addEventListener('click', () => {
+        state.filter = 'prospects';
+        state.expandedAds = false;
+        state.searchQuery = '';
+        if ($('bpw-search')) $('bpw-search').value = '';
+        $('bpw-filters').querySelectorAll('button').forEach(b => {
+          b.setAttribute('aria-pressed', b.dataset.filter === 'prospects');
+        });
+        renderAdvertiserTable();
+        const section = $('bpw-advertiser-section');
+        if (section) {
+          section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
+    }
+
+    // Content Explorer Modal
     $('btn-open-explorer').addEventListener('click', () => {
       showModal('modal-content-explorer');
       loadContentExplorer(1);
@@ -1515,7 +1290,6 @@
       hideModal('modal-content-explorer');
     });
 
-    // Content Explorer Filters & Pagination
     $('explorer-search').addEventListener('input', () => {
       loadContentExplorer(1);
     });
@@ -1545,20 +1319,16 @@
       if (e.target === $('modal-content-explorer')) {
         hideModal('modal-content-explorer');
       }
-      if (e.target === $('modal-prospects')) {
-        hideModal('modal-prospects');
-      }
     });
 
     // Close modals on Escape key
     window.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
         hideModal('modal-content-explorer');
-        hideModal('modal-prospects');
       }
     });
 
-    // Date Range Presets (4w, 7d, 30d, ytd, all)
+    // Date Range Presets (all, 7d, 30d, ytd, custom)
     const presetContainer = $('bpw-date-presets');
     if (presetContainer) {
       presetContainer.addEventListener('click', e => {
@@ -1593,38 +1363,20 @@
         }
       });
     }
-
-    // Window Resize for SVG Redraw
-    if (typeof ResizeObserver !== 'undefined') {
-      let lastW = 0;
-      new ResizeObserver(() => {
-        const chartEl = $('bpw-chart');
-        if (chartEl) {
-          const curW = chartEl.clientWidth;
-          if (curW !== lastW) {
-            lastW = curW;
-            renderChartAndSnapshot();
-          }
-        }
-      }).observe($('bpw-chart'));
-    }
   }
 
   // Master Dashboard Data Reload on Date Change
   async function reloadAllDashboardData() {
-    // Update period label in DOM
     const periodLabel = $('bpw-period-label');
     if (periodLabel) {
       periodLabel.textContent = formatPeriodLabel(state.startDate, state.endDate, state.datePreset);
     }
 
-    // Sync date inputs in DOM
     const sInput = $('bpw-start-date');
     const eInput = $('bpw-end-date');
     if (sInput) sInput.value = state.startDate || '';
     if (eInput) eInput.value = state.endDate || '';
 
-    // Sync preset buttons in DOM
     const presetContainer = $('bpw-date-presets');
     if (presetContainer) {
       presetContainer.querySelectorAll('button').forEach(b => {
@@ -1632,7 +1384,6 @@
       });
     }
 
-    // Reload all analytical sections in parallel
     await Promise.all([
       loadSummary(),
       loadCompetitors(),
@@ -1651,7 +1402,6 @@
       periodLabel.textContent = formatPeriodLabel(state.startDate, state.endDate, state.datePreset);
     }
 
-    // Parallel fetch of all independent BigQuery data
     await Promise.all([
       loadSummary(),
       loadCompetitors(),
